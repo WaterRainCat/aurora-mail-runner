@@ -20,8 +20,13 @@ function panel(ctx, x, y, w, h, alpha) {
   ctx.stroke();
 }
 
+// Objective banner width, shared so the compass ribbon can keep clear of it.
+function bannerWidth(W) { return Math.min(372, Math.max(260, W * 0.36)); }
+
 function compassRibbon(ctx, W, headingDeg) {
-  const w = Math.min(520, W * 0.44), x = W / 2 - w / 2, y = 14, h = 40;
+  // Never slide under the objective banner on the left.
+  const w = Math.min(520, Math.max(200, W - 2 * (bannerWidth(W) + 48)));
+  const x = W / 2 - w / 2, y = 14, h = 40;
   panel(ctx, x, y, w, h, 0.55);
   ctx.save();
   ctx.beginPath(); ctx.rect(x + 4, y, w - 8, h); ctx.clip();
@@ -108,7 +113,7 @@ function bar(ctx, x, y, w, label, frac, colour, text) {
 
 function objectiveBanner(ctx, W, s) {
   const info = objectiveInfo(s);
-  const w = 372, x = 16, y = 16;
+  const w = bannerWidth(W), x = 16, y = 16;
   panel(ctx, x, y, w, 104, 0.62);
   ctx.textAlign = 'left';
   ctx.fillStyle = AMBER;
@@ -129,9 +134,25 @@ function objectiveBanner(ctx, W, s) {
   ctx.font = '600 14px system-ui, sans-serif';
   const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60);
   ctx.fillText(
-    `Score ${s.score}   ·   ${mins}:${String(secs).padStart(2, '0')}   ·   Parcels ${s.parcelsLeft}`,
+    `Score ${s.score}   ·   ${mins}:${String(secs).padStart(2, '0')}   ·   Parcels ${s.parcelsLeft}` +
+    (s.stamps && s.stamps.length ? `   ·   ✦ ${s.stampsGot}/${s.stamps.length}` : ''),
     x + 16, y + 78,
   );
+  // Combo chain: how hot the streak is and how long is left to feed it.
+  if (s.combo >= 2 && s.comboTimer > 0) {
+    const cw = 186, cx = x, cy = y + 114;
+    panel(ctx, cx, cy, cw, 40, 0.66);
+    ctx.fillStyle = s.combo >= 4 ? '#ffd65a' : AMBER;
+    ctx.font = '900 19px system-ui, sans-serif';
+    ctx.fillText('COMBO ×' + s.combo, cx + 14, cy + 26);
+    ctx.fillStyle = 'rgba(120,160,210,0.3)';
+    ctx.beginPath(); ctx.roundRect(cx + 124, cy + 14, 48, 9, 4); ctx.fill();
+    ctx.fillStyle = MINT;
+    const frac = clamp(s.comboTimer / 50, 0, 1);
+    if (frac > 0.02) {
+      ctx.beginPath(); ctx.roundRect(cx + 124, cy + 14, Math.max(8, 48 * frac), 9, 4); ctx.fill();
+    }
+  }
   if (info) {
     // Bearing pointer: an arrow rotated to the objective relative to nose.
     const ax = x + w - 44, ay = y + 52;
@@ -222,20 +243,131 @@ export function drawToasts(ctx, W, toasts, now) {
     const text = toast.points ? `${toast.text}  +${toast.points}` : toast.text;
     const w = ctx.measureText(text).width + 44;
     panel(ctx, W / 2 - w / 2, y - 30, w, 44, 0.66);
-    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : MINT;
+    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : toast.kind === 'stamp' || toast.kind === 'perfect' ? '#ffd65a' : MINT;
     ctx.fillText(text, W / 2, y);
     y += 54;
   }
   ctx.globalAlpha = 1;
 }
 
+// Approach guidance on a landing objective: are we high, low or on the
+// glidepath the green gates mark out, and what to do about it.
+function approachPanel(ctx, W, H, s, view) {
+  const o = s.mission.objectives[s.objective];
+  if (!o || o.type !== 'land') return;
+  const r = o.runway;
+  const distH = Math.hypot(s.pos.x - r.x, s.pos.z - r.z);
+  const ideal = r.y + 4 + Math.max(0, distH - r.length / 2) * 0.085;
+  const dev = s.pos.y - ideal;
+  let head, sub, col;
+  if (distH < r.length / 2 + 160 && dev > 55) {
+    head = 'TOO HIGH FOR THE STRIP';
+    sub = 'Circle once to lose height — bank ← →, ease the throttle';
+    col = '#ff8a7a';
+  } else if (dev > 42) {
+    head = 'ABOVE GLIDEPATH ▲';
+    sub = 'Ease throttle, tap ↓ for a gentle descent through the gates';
+    col = AMBER;
+  } else if (dev < -42) {
+    head = 'BELOW GLIDEPATH ▼';
+    sub = 'Add power, tap ↑ — do not drag her in low over the ridges';
+    col = AMBER;
+  } else {
+    head = 'ON GLIDEPATH ●';
+    sub = s.speed > 52 ? 'On profile — bleed speed toward 40 m/s for touchdown'
+      : 'On profile — slow, flat, along the lanterns';
+    col = MINT;
+  }
+  const w = Math.min(520, W - 850), x = W / 2 - w / 2, y = view === 'cockpit' ? H * 0.6 : H - 92;
+  if (w < 300) return;
+  panel(ctx, x, y, w, 66, 0.68);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = col;
+  ctx.font = '900 19px system-ui, sans-serif';
+  ctx.fillText(head, W / 2, y + 27);
+  ctx.fillStyle = DIM;
+  ctx.font = '600 14.5px system-ui, sans-serif';
+  ctx.fillText(sub, W / 2, y + 51);
+}
+
+// A chevron pinned to the screen edge when the objective is out of frame,
+// so the next ring/village/strip is never simply "somewhere behind you".
+function objectiveEdgeArrow(ctx, W, H, s, cam) {
+  if (!cam) return;
+  const o = s.mission.objectives[s.objective];
+  if (!o) return;
+  const p = cam.project(o);
+  const margin = 54;
+  if (p && p.x > margin && p.x < W - margin && p.y > margin && p.y < H - margin) return;
+  let dx, dy;
+  if (p) { dx = p.x - W / 2; dy = p.y - H / 2; }
+  else {
+    const info = objectiveInfo(s);
+    dx = Math.sin(info ? info.bearing : 0);
+    dy = 0.35;
+  }
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  const ex = clamp(W / 2 + dx * (W / 2 - margin), margin, W - margin);
+  const ey = clamp(H / 2 + dy * (H / 2 - margin), margin + 60, H - margin);
+  ctx.save();
+  ctx.translate(ex, ey);
+  ctx.rotate(Math.atan2(dy, dx) + Math.PI / 2);
+  ctx.fillStyle = MINT;
+  ctx.globalAlpha = 0.92;
+  ctx.beginPath();
+  ctx.moveTo(0, -20); ctx.lineTo(13, 12); ctx.lineTo(0, 5); ctx.lineTo(-13, 12);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+// Contextual coaching bar: the one hint that matters right now.
+function hintBar(ctx, W, H, s, view) {
+  const o = s.mission.objectives[s.objective];
+  let hint = null;
+  if (s.mission.id === 'first-light' && s.objective === 0 && s.time < 40) {
+    hint = '← → bank to turn · ↑ ↓ trim pitch · W / S throttle — through the mint ring';
+  } else if (o && o.type === 'drop') {
+    const info = objectiveInfo(s);
+    if (info && info.dist < 1150) {
+      hint = 'SPACE drops — dotted arc = landing spot · green cross = inside';
+    }
+  } else if (o && o.type === 'ring' && s.combo >= 3) {
+    hint = 'Combo ×' + s.combo + ' — chain the next objective in time';
+  }
+  if (!hint) return;
+  ctx.font = '700 15.5px system-ui, sans-serif';
+  const w = ctx.measureText(hint).width + 40;
+  const y = view === 'cockpit' ? H * 0.7 : H - 44;
+  panel(ctx, W / 2 + 44 - w / 2, y - 24, w, 38, 0.62);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = INK;
+  ctx.fillText(hint, W / 2 + 44, y);
+}
+
 // The whole HUD for one frame of flight.
-export function drawHud(ctx, W, H, s) {
+export function drawHud(ctx, W, H, s, cam, view) {
   const headingDeg = ((s.heading * 180) / Math.PI % 360 + 360) % 360;
   compassRibbon(ctx, W, headingDeg);
   objectiveBanner(ctx, W, s);
+  if (view === 'cockpit') {
+    // The lit panel already carries airspeed, altitude, fuel and throttle
+    // gauges; stacking the external tapes, systems panel and chart over
+    // the glareshield just hides the fjord. Keep only guidance.
+    objectiveEdgeArrow(ctx, W, H, s, cam);
+    approachPanel(ctx, W, H, s, view);
+    hintBar(ctx, W, H, s, view);
+    if (s.fuel <= 0) {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ff6a5a';
+      ctx.font = '800 22px system-ui, sans-serif';
+      ctx.fillText('TANK DRY — glide her in', W / 2, H * 0.2);
+    }
+    return;
+  }
 
-  const tapeH = Math.min(300, H * 0.42);
+  const tapeH = Math.min(258, H * 0.37);
   const tapeY = H / 2 - tapeH / 2;
   tape(ctx, 16, tapeY, tapeH, 'AIRSPEED',
     String(Math.round(s.speed * 1.94)), 'knots · ' + Math.round(s.speed) + ' m/s',
@@ -266,13 +398,28 @@ export function drawHud(ctx, W, H, s) {
   }
 
   // Bottom-left systems panel.
-  const pw = 372, ph = 108, px = 16, py = H - ph - 16;
+  const pw = 372, ph = 126, px = 16, py = H - ph - 16;
   panel(ctx, px, py, pw, ph, 0.62);
-  bar(ctx, px + 16, py + 30, pw - 32, 'THROTTLE', s.throttle, AMBER, Math.round(s.throttle * 100) + '%');
-  bar(ctx, px + 16, py + 60, pw - 32, 'FUEL', s.fuel / 100, s.fuel < 18 ? '#ff6a5a' : MINT, Math.round(s.fuel) + '%');
-  bar(ctx, px + 16, py + 90, pw - 32, 'HULL', s.hull / 100, s.hull < 40 ? '#ff6a5a' : '#8fd0ff', Math.round(s.hull) + '%');
+  bar(ctx, px + 16, py + 25, pw - 32, 'THROTTLE', s.throttle, AMBER, Math.round(s.throttle * 100) + '%');
+  bar(ctx, px + 16, py + 52, pw - 32, 'FUEL', s.fuel / 100, s.fuel < 18 ? '#ff6a5a' : MINT, Math.round(s.fuel) + '%');
+  bar(ctx, px + 16, py + 79, pw - 32, 'HULL', s.hull / 100, s.hull < 40 ? '#ff6a5a' : '#8fd0ff', Math.round(s.hull) + '%');
+  // Wind readout: which way the air itself is pushing her (and the parcels).
+  ctx.textAlign = 'left';
+  ctx.fillStyle = DIM;
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillText('WIND', px + 16, py + 108);
+  const wind = s.mission.wind;
+  ctx.fillStyle = INK;
+  ctx.font = '700 14px system-ui, sans-serif';
+  const windText = wind === 0 ? 'calm'
+    : `${wind > 0 ? '→ blowing east' : '← blowing west'} ${Math.abs(wind)} m/s` +
+      (s.mission.gust > 0.6 ? ' · gusting' : s.mission.gust > 0.2 ? ' · bumpy' : '');
+  ctx.fillText(windText, px + 90, py + 108);
 
   minimap(ctx, W, H, s);
+  objectiveEdgeArrow(ctx, W, H, s, cam);
+  approachPanel(ctx, W, H, s, view);
+  hintBar(ctx, W, H, s, view);
 
   if (s.fuel <= 0) {
     ctx.textAlign = 'center';

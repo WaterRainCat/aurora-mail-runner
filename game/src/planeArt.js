@@ -87,21 +87,52 @@ export function drawMailPlane(ctx, cx, cy, scale, roll, pitch, t, throttle) {
     poly(ctx, [[sx * 0.95 - 0.5, 2.02], [sx * 0.95 + 0.62, 2.02], [sx * 0.95 + 0.78, 1.86], [sx * 0.95 + 0.55, 1.92], [sx * 0.95 - 0.5, 1.92]], '#6b4a35');
   }
 
-  // Propeller disc peeking around the nose, plus spinner.
+  // Landing-light beam spilling ahead of the nose into the polar dark.
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const beam = ctx.createLinearGradient(0, -1.1, 0, -6.4);
+  beam.addColorStop(0, `rgba(255,238,190,${0.16 + throttle * 0.1})`);
+  beam.addColorStop(1, 'rgba(255,238,190,0)');
+  ctx.fillStyle = beam;
+  ctx.beginPath();
+  ctx.moveTo(-0.32, -1.05); ctx.lineTo(0.32, -1.05);
+  ctx.lineTo(1.7, -6.4); ctx.lineTo(-1.7, -6.4);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+
+  // Propeller blur: a translucent disc with two ghost blades sweeping it,
+  // faster and fainter the harder the engine works.
   ctx.save();
   ctx.translate(0, -1.02);
-  ctx.globalAlpha = 0.28;
-  ellipse(ctx, 0, 0, 1.55, 0.34, '#dfe9f5');
-  ctx.globalAlpha = 0.5;
-  ctx.rotate(Math.sin(t * 40) * 0.06);
-  ellipse(ctx, 0, 0, 1.5, 0.1, '#9fb4c8');
+  ctx.globalAlpha = 0.2;
+  ellipse(ctx, 0, 0, 1.62, 0.4, '#dfe9f5');
+  ctx.globalAlpha = 0.13;
+  ellipse(ctx, 0, 0, 1.62, 0.4, '#ffffff');
+  ctx.strokeStyle = 'rgba(230,242,255,0.5)';
+  ctx.lineWidth = 0.05;
+  ctx.beginPath(); ctx.ellipse(0, 0, 1.62, 0.4, 0, 0, Math.PI * 2); ctx.stroke();
+  for (let b = 0; b < 2; b++) {
+    ctx.save();
+    ctx.rotate(Math.sin(t * (34 + throttle * 30) + b * Math.PI) * 0.16);
+    ctx.globalAlpha = 0.42;
+    ellipse(ctx, 0, 0, 1.56, 0.09, '#8fa8c0');
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+  ellipse(ctx, 0, 0, 0.2, 0.13, '#b03a3a'); // spinner
   ctx.restore();
   ctx.globalAlpha = 1;
 
   // Navigation lights: red left, green right, white tail strobe.
   const blink = (t % 1.2) < 0.12;
-  ellipse(ctx, -4.65, -0.72, 0.14, 0.14, '#ff4444');
-  ellipse(ctx, 4.65, -0.72, 0.14, 0.14, '#33ff88');
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.globalAlpha = 0.4;
+  ellipse(ctx, -4.65, -0.72, 0.42, 0.42, '#ff4444');
+  ellipse(ctx, 4.65, -0.72, 0.42, 0.42, '#33ff88');
+  ctx.restore();
+  ellipse(ctx, -4.65, -0.72, 0.14, 0.14, '#ff6666');
+  ellipse(ctx, 4.65, -0.72, 0.14, 0.14, '#66ffaa');
   if (blink) {
     ctx.globalAlpha = 0.85;
     ellipse(ctx, 0, 1.98, 0.3, 0.3, '#ffffff');

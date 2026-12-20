@@ -118,6 +118,9 @@ export function treeInCell(cx, cz) {
 }
 
 function ring(x, y, z, r) { return { type: 'ring', x, y, z, r }; }
+// A golden star stamp floating off the direct line: optional, worth points,
+// and it keeps the combo clock alive if you detour for it.
+function stamp(x, y, z) { return { x, y, z }; }
 function drop(villageName) {
   const v = VILLAGES.find((s) => s.name === villageName);
   return { type: 'drop', x: v.x, y: v.pad, z: v.z, r: 95, label: villageName };
@@ -135,7 +138,9 @@ export const MISSIONS = [
     title: '1 · First Light Run',
     brief: 'Thread five aurora rings up the fjord, then put her down on the Nordlys ice strip.',
     start: { x: 0, y: 250, z: 2050, heading: 0, speed: 52 },
-    fuel: 100, wind: 0, gust: 0, storm: 0, par: 150,
+    fuel: 100, wind: 0, gust: 0, storm: 0, dawn: 0, par: 150,
+    stamps: [stamp(210, 265, 820), stamp(-430, 300, 140), stamp(90, 275, -500),
+             stamp(-360, 320, -1080), stamp(-300, 250, -1560)],
     objectives: [
       ring(60, 240, 1150, 46),
       ring(-260, 285, 480, 44),
@@ -150,7 +155,9 @@ export const MISSIONS = [
     title: '2 · Fjord Parcels',
     brief: 'Drop a parcel on each lit village circle (SPACE), mind the crosswind, and land back home.',
     start: { x: 0, y: 300, z: 2150, heading: 0, speed: 55 },
-    fuel: 88, wind: 6, gust: 0.35, storm: 0.25, par: 210,
+    fuel: 88, wind: 6, gust: 0.35, storm: 0.25, dawn: 0.12, par: 210,
+    stamps: [stamp(-380, 290, 900), stamp(430, 300, -300), stamp(620, 260, -1250),
+             stamp(-240, 320, -700), stamp(160, 270, 700)],
     objectives: [
       drop('Skarvik'),
       ring(240, 270, -60, 40),
@@ -165,7 +172,9 @@ export const MISSIONS = [
     title: '3 · Storm Lanterns',
     brief: 'Seven small rings in gusting snow on a short tank. Gentle hands, steady throttle.',
     start: { x: 120, y: 330, z: 2250, heading: 0, speed: 58 },
-    fuel: 64, wind: -9, gust: 1, storm: 1, par: 200,
+    fuel: 64, wind: -9, gust: 1, storm: 1, dawn: 0, par: 200,
+    stamps: [stamp(60, 340, 960), stamp(-180, 330, 320), stamp(120, 350, -260),
+             stamp(-260, 340, -1420), stamp(-120, 300, -1880)],
     objectives: [
       ring(-140, 300, 1300, 34),
       ring(360, 360, 640, 32),
@@ -174,6 +183,25 @@ export const MISSIONS = [
       ring(-560, 300, -1120, 30),
       ring(240, 350, -1680, 28),
       ring(-480, 250, -2050, 28),
+      land('Nordlys strip'),
+    ],
+  },
+  {
+    id: 'dawn-express',
+    title: '4 · Dawn Express',
+    brief: 'First light over the fjord: low canyon rings, three village drops in a freshening breeze, home before the sun clears the ridge.',
+    start: { x: 0, y: 320, z: 2300, heading: 0, speed: 60 },
+    fuel: 86, wind: 4, gust: 0.5, storm: 0.08, dawn: 1, par: 285,
+    stamps: [stamp(-220, 300, 1750), stamp(300, 280, 760), stamp(-520, 260, -60),
+             stamp(420, 320, -760), stamp(-60, 300, -1380), stamp(-760, 280, -1720)],
+    objectives: [
+      ring(120, 290, 1420, 42),
+      drop('Skarvik'),
+      ring(-140, 235, -60, 36),       // low through the canyon narrows
+      drop('Lumen Bay'),
+      ring(180, 300, -1080, 34),
+      drop('Nordlys'),
+      ring(-320, 245, -1740, 32),
       land('Nordlys strip'),
     ],
   },

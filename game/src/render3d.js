@@ -4,12 +4,20 @@
 // first, fog blending everything into the polar night.
 
 import {
-  clamp, lerp, hashRand, terrainHeight, VILLAGES, RUNWAYS, housesOf, treeInCell,
+  clamp, lerp, hashRand, terrainHeight, fjordCentreX,
+  VILLAGES, RUNWAYS, housesOf, treeInCell,
 } from './world.js';
 import { drawMailPlane, drawCockpit } from './planeArt.js';
 
-const FOG = [43, 58, 102];       // horizon haze the terrain melts into
+const FOG_NIGHT = [43, 58, 102]; // horizon haze the terrain melts into
+const FOG_DAWN = [108, 96, 118];
+let FOG = FOG_NIGHT;             // set per frame from the mission's dawn factor
+let DAWN = 0;
 const WATER = [22, 54, 98];
+
+function mixArr(a, b, t) {
+  return [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
+}
 
 function mixRgb(a, b, t) {
   return `rgb(${Math.round(lerp(a[0], b[0], t))},${Math.round(lerp(a[1], b[1], t))},${Math.round(lerp(a[2], b[2], t))})`;
@@ -66,16 +74,63 @@ export class Camera {
 function drawSky(ctx, cam, t, storm) {
   const { W, H } = cam;
   const grad = ctx.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, storm > 0.6 ? '#0a1226' : '#060d2e');
-  grad.addColorStop(0.45, '#12244d');
-  grad.addColorStop(0.72, '#2b3a66');
-  grad.addColorStop(1, '#3d4a78');
+  const skyStops = [
+    [0, [6, 13, 46], [38, 44, 92]],
+    [0.42, [18, 36, 77], [96, 84, 128]],
+    [0.7, [43, 58, 102], [196, 116, 108]],
+    [0.88, [61, 74, 120], [246, 168, 104]],
+    [1, [74, 88, 132], [252, 196, 128]],
+  ];
+  for (const [at, night, dawn] of skyStops) {
+    const c = mixArr(night, dawn, DAWN);
+    grad.addColorStop(at, `rgb(${c[0]|0},${c[1]|0},${c[2]|0})`);
+  }
+  if (storm > 0.6) { /* storm greys the top via the star/aurora dimming */ }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
+  // The rising sun, low in the east, on the dawn sortie: a warm disc with a
+  // broad halo that gilds the horizon the aurora is fading into.
+  if (DAWN > 0.25) {
+    let sunRel = Math.PI / 2 - cam.heading;
+    while (sunRel > Math.PI) sunRel -= Math.PI * 2;
+    while (sunRel < -Math.PI) sunRel += Math.PI * 2;
+    if (Math.abs(sunRel) < 1.45) {
+      const sx = W / 2 + Math.tan(sunRel) * cam.focal;
+      const sy = H / 2 - Math.tan(0.045 - cam.pitch) * cam.focal;
+      const halo = ctx.createRadialGradient(sx, sy, 6, sx, sy, H * 0.85);
+      halo.addColorStop(0, `rgba(255,214,150,${0.75 * DAWN})`);
+      halo.addColorStop(0.25, `rgba(255,160,100,${0.34 * DAWN})`);
+      halo.addColorStop(1, 'rgba(255,140,90,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(sx - H * 0.85, sy - H * 0.85, H * 1.7, H * 1.7);
+      ctx.beginPath(); ctx.arc(sx, sy, 30, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff3d6'; ctx.fill();
+      ctx.beginPath(); ctx.arc(sx, sy, 38, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255,220,160,${0.5 * DAWN})`;
+      ctx.lineWidth = 3; ctx.stroke();
+    }
+  }
+
   // Stars fixed to the sky dome: they slide as the heading turns.
-  const starAlpha = 1 - storm * 0.75;
-  for (let i = 0; i < 260; i++) {
+  const starAlpha = (1 - storm * 0.75) * (1 - DAWN * 0.72);
+  // Milky-way band: a faint river of tiny stars arcing overhead.
+  for (let i = 0; i < 340; i++) {
+    const az = hashRand(i * 19 + 5) * Math.PI * 2;
+    let rel = az - cam.heading;
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    if (Math.abs(rel) > 1.15) continue;
+    const bandCentre = 0.62 + Math.sin(az * 1.3 + 0.8) * 0.3;
+    const elev = bandCentre + (hashRand(i * 23 + 6) - 0.5) * 0.34;
+    const x = W / 2 + Math.tan(rel) * cam.focal;
+    const y = H / 2 - Math.tan(elev - cam.pitch) * cam.focal;
+    if (y < 0 || y > H * 0.7) continue;
+    ctx.globalAlpha = starAlpha * 0.16 * (0.4 + hashRand(i * 29) * 0.6);
+    ctx.fillStyle = '#dfeaff';
+    ctx.fillRect(x, y, 1.3, 1.3);
+  }
+  for (let i = 0; i < 380; i++) {
     const az = hashRand(i * 3 + 1) * Math.PI * 2;
     let rel = az - cam.heading;
     while (rel > Math.PI) rel -= Math.PI * 2;
@@ -92,6 +147,30 @@ function drawSky(ctx, cam, t, storm) {
     ctx.fillRect(x - r / 2, y - r / 2, r, r);
   }
   ctx.globalAlpha = 1;
+
+  // Shooting stars: one every few seconds, streaking down the dome.
+  if (starAlpha > 0.35) {
+    for (let k = 0; k < 2; k++) {
+      const cycle = 6.5 + k * 4.7;
+      const ph = ((t + k * 3.1) % cycle) / cycle;
+      if (ph > 0.09) continue;
+      const seed = Math.floor((t + k * 3.1) / cycle) * 7 + k * 131;
+      const az = cam.heading + (hashRand(seed) - 0.5) * 1.7;
+      let rel = az - cam.heading;
+      const elev = 0.55 + hashRand(seed + 1) * 0.45 - ph * 2.4;
+      const x = W / 2 + Math.tan(rel + ph * 0.55) * cam.focal;
+      const y = H / 2 - Math.tan(elev - cam.pitch) * cam.focal;
+      const fade = Math.sin((ph / 0.09) * Math.PI);
+      const tail = ctx.createLinearGradient(x, y, x - 90, y - 46);
+      tail.addColorStop(0, `rgba(255,252,240,${0.9 * fade * starAlpha})`);
+      tail.addColorStop(1, 'rgba(255,252,240,0)');
+      ctx.strokeStyle = tail;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 90, y - 46); ctx.stroke();
+      ctx.fillStyle = `rgba(255,255,250,${fade * starAlpha})`;
+      ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 
   // The moon, low over the northern ridges.
   let moonRel = 0.66 - cam.heading;
@@ -120,11 +199,13 @@ function drawAurora(ctx, cam, t, storm) {
   const { W, H } = cam;
   // The aurora is the game's namesake — keep it a visual lead even when the
   // storm mission dims it a little.
-  const strength = (1 - storm * 0.32);
+  const strength = (1 - storm * 0.3) * (1 - DAWN * 0.45);
   const bands = [
-    { base: 0.29, amp: 0.055, hue: 'rgba(64,255,170,', width: 0.27, speed: 0.11, phase: 0 },
-    { base: 0.38, amp: 0.07, hue: 'rgba(48,230,205,', width: 0.2, speed: 0.07, phase: 2.2 },
-    { base: 0.48, amp: 0.045, hue: 'rgba(160,120,255,', width: 0.15, speed: 0.05, phase: 4.1 },
+    { base: 0.34, amp: 0.05, hue: 'rgba(64,255,170,', width: 0.3, speed: 0.11, phase: 0 },
+    { base: 0.44, amp: 0.065, hue: 'rgba(48,230,205,', width: 0.23, speed: 0.07, phase: 2.2 },
+    { base: 0.54, amp: 0.045, hue: 'rgba(110,255,150,', width: 0.17, speed: 0.09, phase: 1.1 },
+    { base: 0.63, amp: 0.04, hue: 'rgba(160,120,255,', width: 0.14, speed: 0.05, phase: 4.1 },
+    { base: 0.74, amp: 0.035, hue: 'rgba(255,130,200,', width: 0.1, speed: 0.04, phase: 5.6 },
   ];
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
@@ -143,10 +224,16 @@ function drawAurora(ctx, cam, t, storm) {
       bottom.push([x, y + H * b.width * (0.75 + 0.35 * Math.sin(az * 3.4 + t * 0.4 + b.phase))]);
     }
     // Curtains glow brightest along their lower edge, like the real thing.
-    const grad = ctx.createLinearGradient(0, H * 0.02, 0, H * 0.58);
-    grad.addColorStop(0, b.hue + (0.34 * strength) + ')');
-    grad.addColorStop(0.55, b.hue + (0.3 * strength) + ')');
-    grad.addColorStop(0.82, b.hue + (0.44 * strength) + ')');
+    // Curtain body fades upward; the lower edge carries the glow. The
+    // gradient is anchored to this band's own top/bottom so curtains stay
+    // translucent veils instead of hard-edged ribbons.
+    const yTop = Math.min(...top.map((p) => p[1]));
+    const yBot = Math.max(...bottom.map((p) => p[1]));
+    const grad = ctx.createLinearGradient(0, yTop, 0, yBot);
+    grad.addColorStop(0, b.hue + '0)');
+    grad.addColorStop(0.45, b.hue + (0.13 * strength) + ')');
+    grad.addColorStop(0.82, b.hue + (0.3 * strength) + ')');
+    grad.addColorStop(0.97, b.hue + (0.42 * strength) + ')');
     grad.addColorStop(1, b.hue + '0)');
     ctx.beginPath();
     ctx.moveTo(top[0][0], top[0][1]);
@@ -155,6 +242,15 @@ function drawAurora(ctx, cam, t, storm) {
     ctx.closePath();
     ctx.fillStyle = grad;
     ctx.fill();
+    // Bright lower rim, the classic aurora edge.
+    ctx.globalAlpha = 0.5 * strength;
+    ctx.strokeStyle = b.hue + '1)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(bottom[0][0], bottom[0][1]);
+    for (const p of bottom) ctx.lineTo(p[0], p[1]);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
     // Vertical rays shimmering inside the curtain.
     ctx.globalAlpha = 0.05 * strength;
     ctx.strokeStyle = b.hue + '1)';
@@ -197,7 +293,8 @@ function terrainColour(h, slope, seed, dist) {
   }
   const vary = 0.97 + hashRand(seed) * 0.06;
   const shade = clamp(1.04 - slope * 0.2, 0.83, 1.07) * vary;
-  const lit = [base[0] * shade, base[1] * shade, base[2] * shade];
+  let lit = [base[0] * shade, base[1] * shade, base[2] * shade];
+  if (DAWN > 0) lit = mixArr(lit, [lit[0] * 1.18 + 18, lit[1] * 0.99 + 5, lit[2] * 0.9], DAWN * 0.38);
   const fogT = clamp((dist - 650) / 3800, 0, 0.92);
   return mixRgb(lit, FOG, fogT);
 }
@@ -251,18 +348,34 @@ function drawTerrainGrid(ctx, cam, step, extent) {
 
 // --- world objects, collected then drawn far-to-near ---
 
-function collectHouses(cam, out) {
+function collectHouses(cam, out, t) {
   for (const v of VILLAGES) {
-    if (Math.hypot(v.x - cam.pos.x, v.z - cam.pos.z) > 2600) continue;
+    const vDist = Math.hypot(v.x - cam.pos.x, v.z - cam.pos.z);
+    if (vDist > 3200) continue;
+    // A pool of lamplight on the snow, visible long before the cabins are.
+    out.push({ dist: vDist + 30, draw: (ctx) => {
+      const c = cam.project({ x: v.x, y: v.pad + 2, z: v.z });
+      if (!c) return;
+      const r = clamp(240 * c.s, 14, 340);
+      const g = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, r);
+      g.addColorStop(0, 'rgba(255,190,100,0.30)');
+      g.addColorStop(0.55, 'rgba(255,170,80,0.12)');
+      g.addColorStop(1, 'rgba(255,170,80,0)');
+      ctx.save();
+      ctx.translate(c.x, c.y); ctx.scale(1, 0.32); ctx.translate(-c.x, -c.y);
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(c.x, c.y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    } });
     for (const house of housesOf(v)) {
       const dist = Math.hypot(house.x - cam.pos.x, house.z - cam.pos.z);
       if (dist > 2400) continue;
-      out.push({ dist, draw: (ctx) => drawHouse(ctx, cam, house, v.hue) });
+      out.push({ dist, draw: (ctx) => drawHouse(ctx, cam, house, v.hue, t) });
     }
   }
 }
 
-function drawHouse(ctx, cam, house, hue) {
+function drawHouse(ctx, cam, house, hue, t) {
   const c = Math.cos(house.rot), s = Math.sin(house.rot);
   const corner = (lx, ly, lz) => ({
     x: house.x + lx * c - lz * s, y: house.y + ly, z: house.z + lx * s + lz * c,
@@ -304,7 +417,26 @@ function drawHouse(ctx, cam, house, hue) {
     ctx.beginPath(); ctx.arc(win.x + r * 1.6, win.y, r, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 0.25 * house.lit;
     ctx.beginPath(); ctx.arc(win.x, win.y, r * 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.1 * house.lit;
+    ctx.beginPath(); ctx.arc(win.x, win.y, r * 9, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
+  }
+  // Woodsmoke curling from the chimney when she's close enough to see it.
+  if (t !== undefined) {
+    const chim = cam.project({ x: house.x, y: house.y + h + house.w * 0.3, z: house.z });
+    if (chim && chim.z < 950) {
+      for (let i = 0; i < 4; i++) {
+        const ph = (t * 0.16 + i / 4 + house.lit) % 1;
+        const px = chim.x + ph * chim.s * 9;
+        const py = chim.y - ph * chim.s * 15;
+        ctx.globalAlpha = 0.2 * (1 - ph);
+        ctx.fillStyle = '#dfe9f5';
+        ctx.beginPath();
+        ctx.arc(px, py, Math.max(1.5, chim.s * (1.6 + ph * 4.5)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
   }
 }
 
@@ -417,8 +549,10 @@ function drawRunway(ctx, cam, r, t) {
 
 // The current objective, drawn big and glowing so it reads at a glance:
 // a ring to thread, a lantern circle to drop on, or a beacon over the strip.
-function drawObjective(ctx, cam, objective, t) {
+function drawObjective(ctx, cam, objective, t, alpha) {
   if (!objective) return;
+  ctx.save();
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
   if (objective.type === 'ring') {
     const centre = cam.project(objective);
     if (!centre) return;
@@ -454,25 +588,51 @@ function drawObjective(ctx, cam, objective, t) {
       ctx.globalAlpha = 1;
     }
   } else {
-    // Drop circle / landing beacon: a glowing ring on the ground with a pillar.
-    const y = objective.type === 'drop' ? objective.y + 1 : objective.y + 1;
-    const pts = [];
-    for (let i = 0; i <= 36; i++) {
-      const a = (i / 36) * Math.PI * 2;
-      const rr = objective.r * (objective.type === 'land' ? 0.34 : 0.62);
-      const p = cam.project({
-        x: objective.x + Math.cos(a) * rr,
-        y, z: objective.z + Math.sin(a) * rr,
-      });
-      if (p) pts.push(p);
-    }
-    if (pts.length > 4) {
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = objective.type === 'drop' ? '#ffb84a' : '#3dff8e';
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (const p of pts) ctx.lineTo(p.x, p.y);
-      ctx.stroke();
+    // Drop circle / landing beacon. The lantern ring is drawn at exactly
+    // the judged radius (flight.js scores d <= o.r), so a cross inside the
+    // painted circle always delivers; the dashed inner ring marks the
+    // PERFECT bullseye (quality >= 0.68, i.e. d <= 0.32 r). A landing
+    // objective paints no ground ellipse — the strip, its lanterns, the
+    // approach lights and the glidepath gates are the marker.
+    const y = objective.y + 1;
+    if (objective.type === 'drop') {
+      for (const [rr, style, width, dash] of [
+        [objective.r, '#ffb84a', 4, []],
+        [objective.r * 0.32, 'rgba(255,240,200,0.9)', 2.4, [7, 7]],
+      ]) {
+        const pts = [];
+        for (let i = 0; i <= 44; i++) {
+          const a = (i / 44) * Math.PI * 2;
+          const p = cam.project({
+            x: objective.x + Math.cos(a) * rr,
+            y, z: objective.z + Math.sin(a) * rr,
+          });
+          if (p) pts.push(p);
+        }
+        if (pts.length > 4) {
+          ctx.setLineDash(dash);
+          ctx.lineWidth = width;
+          ctx.strokeStyle = style;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (const p of pts) ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      // Lantern studs around the rim so the circle reads as lit ground.
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2 + t * 0.25;
+        const p = cam.project({
+          x: objective.x + Math.cos(a) * objective.r,
+          y: y + 1.5, z: objective.z + Math.sin(a) * objective.r,
+        });
+        if (!p) continue;
+        ctx.fillStyle = '#ffd98a';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, clamp(p.s * 1.6, 1.6, 6), 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
     const top = cam.project({ x: objective.x, y: y + 190, z: objective.z });
     const foot = cam.project({ x: objective.x, y, z: objective.z });
@@ -486,6 +646,303 @@ function drawObjective(ctx, cam, objective, t) {
       ctx.beginPath(); ctx.moveTo(foot.x, foot.y); ctx.lineTo(top.x, top.y); ctx.stroke();
     }
   }
+  ctx.restore();
+}
+
+// Golden star stamps still waiting to be collected: a spinning star in a
+// halo, bobbing gently so it reads as a pick-up, not scenery.
+function drawStamps(ctx, cam, s, t) {
+  for (const st of s.stamps || []) {
+    if (st.got) continue;
+    const bob = Math.sin(t * 1.8 + st.x * 0.01) * 3;
+    const c = cam.project({ x: st.x, y: st.y + bob, z: st.z });
+    if (!c || c.z > 3200) continue;
+    const R = clamp(13 * c.s, 5, 46);
+    const glow = ctx.createRadialGradient(c.x, c.y, 1, c.x, c.y, R * 2.1);
+    glow.addColorStop(0, 'rgba(255,214,90,0.5)');
+    glow.addColorStop(1, 'rgba(255,214,90,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(c.x, c.y, R * 2.1, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    ctx.rotate(t * 1.4 + st.z * 0.01);
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const rr = i % 2 === 0 ? R : R * 0.45;
+      const px = Math.cos(a) * rr, py = Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#ffd65a';
+    ctx.fill();
+    ctx.strokeStyle = '#fff3c4';
+    ctx.lineWidth = Math.max(1, R * 0.09);
+    ctx.stroke();
+    ctx.restore();
+    // Faint pillar so a stamp is findable from down the fjord.
+    const foot = cam.project({ x: st.x, y: terrainHeight(st.x, st.z), z: st.z });
+    if (foot && c.z > 500) {
+      ctx.globalAlpha = 0.1;
+      ctx.strokeStyle = '#ffd65a';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(foot.x, foot.y); ctx.lineTo(c.x, c.y); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+// Where a parcel dropped *now* would land: the same physics flight.js will
+// apply, drawn as a dotted arc ending in a target cross — green inside the
+// lantern circle, amber outside. Turns the drop from guesswork into flying.
+function drawDropPredictor(ctx, cam, s) {
+  const o = s.mission.objectives[s.objective];
+  if (!o || o.type !== 'drop' || s.parcelsLeft <= 0) return;
+  const cp = Math.cos(s.pitch);
+  let px = s.pos.x, py = s.pos.y - 3, pz = s.pos.z;
+  let vx = Math.sin(s.heading) * cp * s.speed;
+  let vy = Math.sin(s.pitch) * s.speed - 2;
+  let vz = -Math.cos(s.heading) * cp * s.speed;
+  const pts = [];
+  // Fine steps with the touchdown interpolated between the last two, so
+  // the cross sits where flight.js will actually judge the landing —
+  // a coarse dt overshoots the circle edge by metres at speed.
+  const dt = 0.02;
+  for (let i = 0; i < 900; i++) {
+    const ox = px, oy = py, oz = pz;
+    vy = Math.max(vy - 9.8 * dt, -17);
+    vx *= (1 - 0.3 * dt); vz *= (1 - 0.3 * dt);
+    vx += s.mission.wind * 0.35 * dt;
+    px += vx * dt; py += vy * dt; pz += vz * dt;
+    const ground = Math.max(terrainHeight(px, pz), 0) + 1;
+    if (py <= ground) {
+      const f = oy > py ? clamp((oy - ground) / (oy - py), 0, 1) : 0;
+      px = ox + (px - ox) * f;
+      pz = oz + (pz - oz) * f;
+      py = ground;
+      pts.push({ x: px, y: py, z: pz });
+      break;
+    }
+    if (i % 8 === 0) pts.push({ x: px, y: py, z: pz });
+  }
+  const inside = Math.hypot(px - o.x, pz - o.z) <= o.r;
+  ctx.save();
+  ctx.lineCap = 'round';
+  // Two passes: a dark underlay so the dots read against bright snow,
+  // then the coloured dotted arc itself.
+  for (const [style, width] of [['rgba(8,16,34,0.8)', 9],
+      [inside ? '#3dffa0' : '#ffc86e', 5.6]]) {
+    ctx.setLineDash([0.1, 11]);
+    ctx.lineWidth = width;
+    ctx.strokeStyle = style;
+    ctx.beginPath();
+    let started = false;
+    for (const p of pts) {
+      const q = cam.project(p);
+      if (!q) continue;
+      if (!started) { ctx.moveTo(q.x, q.y); started = true; } else ctx.lineTo(q.x, q.y);
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  const land = cam.project({ x: px, y: Math.max(terrainHeight(px, pz), 0) + 1.5, z: pz });
+  if (land) {
+    const R = clamp(11 * land.s, 10, 40);
+    ctx.strokeStyle = inside ? '#3dffa0' : '#ffc86e';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath(); ctx.arc(land.x, land.y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(land.x - R * 0.6, land.y); ctx.lineTo(land.x + R * 0.6, land.y);
+    ctx.moveTo(land.x, land.y - R * 0.6); ctx.lineTo(land.x, land.y + R * 0.6);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// Glidepath gates on both approaches to the landing strip: fly through the
+// shrinking green hoops and the descent angle is right — no more arriving
+// over the threshold at 200 m wondering how to get down.
+function drawGlideGates(ctx, cam, s, t) {
+  const o = s.mission.objectives[s.objective];
+  if (!o || o.type !== 'land') return;
+  const r = o.runway;
+  // Only the approach she is actually flying: gates beyond the far
+  // threshold read as a stray string of little rings over the village.
+  const along = (s.pos.x - r.x) * Math.sin(r.heading)
+    - (s.pos.z - r.z) * Math.cos(r.heading);
+  const side = along >= 0 ? 1 : -1;
+  // Approach light row: sequenced white lanterns down the extended
+  // centreline to the threshold, so the strip's line reads from far off.
+  for (let k = 1; k <= 7; k++) {
+    const dist = r.length / 2 + k * 78;
+    const lx = r.x + Math.sin(r.heading) * dist * side;
+    const lz = r.z - Math.cos(r.heading) * dist * side;
+    const p = cam.project({ x: lx, y: r.y + 2.5, z: lz });
+    if (!p || p.z > 3000) continue;
+    const seq = 0.45 + 0.55 * Math.max(0, Math.sin(t * 5 - k * 0.9));
+    ctx.globalAlpha = seq;
+    ctx.fillStyle = '#fff6da';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, clamp(p.s * 2.1, 1.8, 8), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = seq * 0.3;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, clamp(p.s * 5.2, 4, 20), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+  for (let k = 1; k <= 3; k++) {
+    const dist = r.length / 2 + k * 330;
+    const gx = r.x + Math.sin(r.heading) * dist * side;
+    const gz = r.z - Math.cos(r.heading) * dist * side;
+    const gy = r.y + 4 + k * 330 * 0.085;
+    const c = cam.project({ x: gx, y: gy, z: gz });
+    if (!c || c.z > 2600) continue;
+    const R = clamp((34 - k * 3) * c.s, 5, 150);
+    const pulse = 0.62 + 0.2 * Math.sin(t * 2.6 - k);
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = '#3dff8e';
+    ctx.lineWidth = Math.max(2.6, R * 0.085);
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = pulse * 0.75;
+    ctx.lineWidth = Math.max(1.6, R * 0.04);
+    ctx.strokeStyle = 'rgba(220,255,238,0.9)';
+    ctx.beginPath(); ctx.arc(c.x, c.y, R * 0.82, 0, Math.PI * 2); ctx.stroke();
+    // Lantern studs on the hoop, like the mail rings, so it reads as a
+    // gate to fly through rather than a target drawn on the snow.
+    ctx.globalAlpha = Math.min(1, pulse + 0.25);
+    ctx.fillStyle = '#ffe9b0';
+    for (let i = 0; i < 6; i++) {
+      const a = t * 0.7 + (i * Math.PI) / 3;
+      ctx.beginPath();
+      ctx.arc(c.x + Math.cos(a) * R, c.y + Math.sin(a) * R,
+        Math.max(2.2, R * 0.06), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+
+// Aurora and lamplight glittering on the fjord water: deterministic glints
+// scattered along the channel, twinkling as she passes.
+function drawWaterGlitter(ctx, cam, t) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const cellZ = 130;
+  const z0 = Math.floor((cam.pos.z - 2600) / cellZ), z1 = Math.ceil((cam.pos.z + 2600) / cellZ);
+  for (let j = z0; j <= z1; j++) {
+    for (let i = 0; i < 7; i++) {
+      const seed = j * 57 + i * 131;
+      const z = j * cellZ + hashRand(seed) * cellZ;
+      const x = fjordCentreX(z) + (hashRand(seed + 1) - 0.5) * 460;
+      if (terrainHeight(x, z) > 1.5) continue;
+      const p = cam.project({ x, y: 0.4, z });
+      if (!p || p.z > 3000 || p.z < 60) continue;
+      const tw = 0.5 + 0.5 * Math.sin(t * (1.6 + hashRand(seed + 2) * 2.4) + seed);
+      const w = clamp(p.s * (5 + hashRand(seed + 3) * 9), 2, 26);
+      const warm = hashRand(seed + 4) > 0.78;
+      ctx.globalAlpha = 0.16 * tw * clamp(1 - p.z / 3000, 0, 1) + 0.03;
+      ctx.fillStyle = DAWN > 0.4 ? '#ffb37a' : warm ? '#ffca6a' : '#4dffc8';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, w, Math.max(0.8, w * 0.16), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+// --- particles: ring sparks, stamp bursts, snow spray, scrape embers ---
+const particles = [];
+let particleClock = 0;
+// `now` is the render clock the burst is born into and `age` pre-ages it
+// (screenshot poses freeze the clock, so a burst born at particleClock=0
+// would otherwise be long dead on its first drawn frame).
+export function spawnBurst(kind, pos, now, age) {
+  if (!pos) return;
+  const conf = {
+    ring:    { n: 42, col: ['#3dffc0', '#ffe9b0', '#b8fff0'], speed: 26, life: 1.1, grav: -6, size: 2.6 },
+    perfect: { n: 80, col: ['#ffd65a', '#3dffc0', '#ffffff'], speed: 38, life: 1.5, grav: -4, size: 3.2 },
+    stamp:   { n: 46, col: ['#ffd65a', '#fff3c4', '#ffb84a'], speed: 22, life: 1.2, grav: -3, size: 3 },
+    parcel:  { n: 36, col: ['#ffffff', '#dfeaff', '#ffd98a'], speed: 13, life: 1.3, grav: -9, size: 3.4 },
+    snow:    { n: 60, col: ['#ffffff', '#eaf4ff'], speed: 20, life: 1.4, grav: -11, size: 3.6 },
+    scrape:  { n: 40, col: ['#ff9a5a', '#ffd65a', '#ff6a5a'], speed: 24, life: 0.8, grav: -14, size: 2.6 },
+  }[kind];
+  if (!conf) return;
+  if (now !== undefined) particleClock = now;
+  const preAge = age || 0;
+  for (let i = 0; i < conf.n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const up = Math.random() * 0.9 - 0.25;
+    const sp = conf.speed * (0.35 + Math.random() * 0.85);
+    const vx = Math.cos(a) * sp, vz = Math.sin(a) * sp;
+    const vy = up * sp + conf.grav * preAge;
+    particles.push({
+      x: pos.x + vx * preAge,
+      y: pos.y + up * sp * preAge + 0.5 * conf.grav * preAge * preAge,
+      z: pos.z + vz * preAge,
+      vx, vy, vz,
+      born: particleClock - preAge, life: conf.life * (0.6 + Math.random() * 0.7),
+      col: conf.col[i % conf.col.length], grav: conf.grav,
+      size: conf.size * (0.6 + Math.random() * 0.9),
+    });
+  }
+  if (particles.length > 900) particles.splice(0, particles.length - 900);
+}
+
+function drawParticles(ctx, cam, t) {
+  const dt = clamp(t - particleClock, 0, 0.05);
+  particleClock = t;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    const age = t - p.born;
+    if (age > p.life) { particles.splice(i, 1); continue; }
+    p.vy += p.grav * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+    const q = cam.project(p);
+    if (!q) continue;
+    const fade = 1 - age / p.life;
+    ctx.globalAlpha = fade * 0.9;
+    ctx.fillStyle = p.col;
+    const r = clamp(p.size * q.s * 0.42, 1, 5) * (0.5 + fade * 0.7);
+    ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
+// Wingtip vapour trails in chase view, fading behind her.
+const trail = [];
+function drawTrail(ctx, cam, s) {
+  const rightX = Math.cos(s.heading), rightZ = Math.sin(s.heading);
+  const spread = 5.4 * Math.cos(s.roll);
+  const lift = -Math.sin(s.roll) * 5.4;
+  const l = { x: s.pos.x - rightX * spread, y: s.pos.y - lift, z: s.pos.z - rightZ * spread };
+  const r = { x: s.pos.x + rightX * spread, y: s.pos.y + lift, z: s.pos.z + rightZ * spread };
+  const last = trail[trail.length - 1];
+  if (!last || Math.hypot(s.pos.x - last.cx, s.pos.z - last.cz) > 7) {
+    trail.push({ l, r, cx: s.pos.x, cz: s.pos.z });
+    if (trail.length > 46) trail.shift();
+  }
+  if (last && Math.hypot(s.pos.x - last.cx, s.pos.z - last.cz) > 260) trail.length = 0;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const key of ['l', 'r']) {
+    for (let i = 1; i < trail.length; i++) {
+      const a = cam.project(trail[i - 1][key]);
+      const b = cam.project(trail[i][key]);
+      if (!a || !b) continue;
+      const f = i / trail.length;
+      ctx.globalAlpha = f * 0.34;
+      ctx.strokeStyle = '#eaf6ff';
+      ctx.lineWidth = 1 + f * 3.2;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
 }
 
 function drawParcels(ctx, cam, parcels) {
@@ -536,6 +993,8 @@ function drawSnow(ctx, cam, t, storm) {
 export function renderScene(ctx, W, H, s, view, t) {
   const cam = new Camera(W, H);
   const storm = s.mission.storm;
+  DAWN = s.mission.dawn || 0;
+  FOG = mixArr(FOG_NIGHT, FOG_DAWN, DAWN);
   if (view === 'cockpit') {
     cam.place(
       { x: s.pos.x, y: s.pos.y + 2.2, z: s.pos.z },
@@ -558,16 +1017,25 @@ export function renderScene(ctx, W, H, s, view, t) {
   drawTerrainGrid(ctx, cam, 260, 5600);   // far ridges
   drawTerrainGrid(ctx, cam, 68, 2100);    // detailed near ground
 
+  drawWaterGlitter(ctx, cam, t);
+
   const objects = [];
   collectRunways(cam, objects, t);
-  collectHouses(cam, objects);
+  collectHouses(cam, objects, t);
   collectTrees(cam, objects);
   objects.sort((a, b) => b.dist - a.dist);
   for (const o of objects) o.draw(ctx);
 
+  // Next objective faint behind the current one, so the route reads ahead.
+  drawObjective(ctx, cam, s.mission.objectives[s.objective + 1], t, 0.3);
   const objective = s.mission.objectives[s.objective];
   drawObjective(ctx, cam, objective, t);
+  drawStamps(ctx, cam, s, t);
+  drawGlideGates(ctx, cam, s, t);
+  drawDropPredictor(ctx, cam, s);
   drawParcels(ctx, cam, s.parcels);
+  drawParticles(ctx, cam, t);
+  if (view !== 'cockpit') drawTrail(ctx, cam, s);
 
   if (view === 'cockpit') {
     drawCockpit(ctx, W, H, s, t);

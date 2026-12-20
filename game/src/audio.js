@@ -85,9 +85,29 @@ export class SoundDeck {
     osc.stop(t + dur + 0.02);
   }
 
-  ringChime() { this.blip(880, 0.35, 'sine', 0.18); this.blip(1318, 0.5, 'sine', 0.12); }
+  ringChime(combo) {
+    const lift = Math.pow(2, Math.min(combo || 1, 8) / 12); // chain climbs in pitch
+    this.blip(880 * lift, 0.35, 'sine', 0.18);
+    this.blip(1318 * lift, 0.5, 'sine', 0.12);
+  }
+  perfectChime(combo) {
+    const lift = Math.pow(2, Math.min(combo || 1, 8) / 12);
+    [880, 1108, 1318, 1760].forEach((f, i) =>
+      setTimeout(() => this.blip(f * lift, 0.5, 'sine', 0.15), i * 75));
+  }
+  stampChime() {
+    this.blip(1568, 0.3, 'triangle', 0.16);
+    setTimeout(() => this.blip(2093, 0.45, 'triangle', 0.13), 90);
+  }
+  touchdown() {
+    this.blip(110, 0.5, 'triangle', 0.26, 55);       // skis kiss the ice
+    this.blip(2400, 0.18, 'sine', 0.05, 1400);       // hiss of snow spray
+  }
   parcelThud() { this.blip(140, 0.25, 'triangle', 0.22, 70); }
-  warning() { this.blip(392, 0.18, 'square', 0.07); }
+  warning() {
+    this.blip(392, 0.16, 'square', 0.07);
+    setTimeout(() => this.blip(392, 0.16, 'square', 0.07), 210);
+  }
   scrape() { this.blip(90, 0.4, 'sawtooth', 0.2, 45); }
   fanfare() {
     [523, 659, 784, 1046].forEach((f, i) =>

@@ -26,13 +26,16 @@ function card(ctx, x, y, w, h, alpha) {
 
 // Mission card rectangles on the title screen, shared with click handling.
 export function missionCardRects(W, H) {
-  const w = Math.min(372, (W - 96) / 3);
-  const h = Math.min(218, H * 0.3);
-  const total = w * 3 + 36;
+  const n = MISSIONS.length;
+  const w = Math.min(308, (W - 72 - (n - 1) * 16) / n);
+  const h = Math.min(228, H * 0.32);
+  const total = w * n + (n - 1) * 16;
   const x0 = W / 2 - total / 2;
   const y = H - h - Math.max(54, H * 0.075);
-  return MISSIONS.map((m, i) => ({ x: x0 + i * (w + 18), y, w, h, mission: m }));
+  return MISSIONS.map((m, i) => ({ x: x0 + i * (w + 16), y, w, h, mission: m }));
 }
+
+const CARD_ACCENTS = ['#3dffc0', '#ffb84a', '#8fd0ff', '#ff9a6a'];
 
 export function drawTitle(ctx, W, H, best, t) {
   shade(ctx, W, H, 0.18);
@@ -56,23 +59,40 @@ export function drawTitle(ctx, W, H, best, t) {
   ctx.fillStyle = DIM;
   ctx.font = '600 19px system-ui, sans-serif';
   ctx.fillText('Thread the aurora rings, drop parcels to the fjord villages, and land on the ice — before the tank runs dry.', W / 2, H * 0.1 + Math.min(92, W * 0.072) + 52);
+  ctx.fillStyle = 'rgba(255,214,90,0.92)';
+  ctx.font = '700 15.5px system-ui, sans-serif';
+  ctx.fillText('Chain objectives for COMBO multipliers · grab the ✦ star stamps · dead-centre pays PERFECT', W / 2, H * 0.1 + Math.min(92, W * 0.072) + 80);
 
   const rects = missionCardRects(W, H);
   rects.forEach((r, i) => {
     const m = r.mission;
     card(ctx, r.x, r.y, r.w, r.h, 0.82);
+    // Accent bar so each sortie has its own colour at a glance.
+    ctx.fillStyle = CARD_ACCENTS[i % CARD_ACCENTS.length];
+    ctx.beginPath();
+    ctx.roundRect(r.x + 18, r.y + 14, 44, 5, 2.5);
+    ctx.fill();
+    if (m.dawn > 0.5) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#ffb37a';
+      ctx.font = '800 12px system-ui, sans-serif';
+      ctx.fillText('☀ DAWN', r.x + r.w - 18, r.y + 20);
+    } else if (m.storm > 0.6) {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#8fd0ff';
+      ctx.font = '800 12px system-ui, sans-serif';
+      ctx.fillText('❄ STORM', r.x + r.w - 18, r.y + 20);
+    }
     ctx.textAlign = 'left';
     ctx.fillStyle = MINT;
-    ctx.font = '800 21px system-ui, sans-serif';
-    ctx.fillText(m.title, r.x + 20, r.y + 38);
+    ctx.font = '800 20px system-ui, sans-serif';
+    ctx.fillText(m.title, r.x + 20, r.y + 48);
     ctx.fillStyle = INK;
     ctx.font = '500 15.5px system-ui, sans-serif';
-    wrapText(ctx, m.brief, r.x + 20, r.y + 66, r.w - 40, 21);
+    wrapText(ctx, m.brief, r.x + 20, r.y + 74, r.w - 40, 21);
     ctx.fillStyle = DIM;
     ctx.font = '600 14px system-ui, sans-serif';
-    const meta = `${m.objectives.length} objectives · fuel ${m.fuel}%` +
-      (m.wind ? ` · wind ${Math.abs(m.wind)} m/s` : ' · calm air') +
-      (m.storm > 0.6 ? ' · storm' : '');
+    const meta = `${m.objectives.length} objectives · ✦ ${(m.stamps || []).length} stamps · fuel ${m.fuel}%`;
     ctx.fillText(meta, r.x + 20, r.y + r.h - 52);
     const bestScore = best[m.id];
     ctx.fillStyle = bestScore ? AMBER : DIM;
@@ -89,7 +109,7 @@ export function drawTitle(ctx, W, H, best, t) {
   ctx.font = '600 15px system-ui, sans-serif';
   const pulse = 0.65 + 0.35 * Math.sin(t * 2.6);
   ctx.globalAlpha = pulse;
-  ctx.fillText('Click a mission or press 1–3 · H for the pilot’s handbook · C swaps chase / cockpit', W / 2, H - 26);
+  ctx.fillText('Click a mission or press 1–4 · H for the pilot’s handbook · C swaps chase / cockpit', W / 2, H - 26);
   ctx.globalAlpha = 1;
 }
 
@@ -108,75 +128,104 @@ function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
   return cy;
 }
 
+// [key, what, short key, short what] — the short pair is for short windows,
+// where the handbook lays the controls out in two columns.
 const CONTROLS = [
-  ['↑ / ↓', 'Pitch trim — hold to wind the nose, release to hold it'],
-  ['← →  or  A / D', 'Bank — the bank is what turns her'],
-  ['W / S  (or Shift / Ctrl)', 'Throttle up / down'],
-  ['Mouse drag', 'Steer like a yoke'],
-  ['Mouse wheel', 'Trim the throttle'],
-  ['SPACE', 'Drop a mail parcel'],
-  ['C', 'Chase view ⇄ cockpit view'],
-  ['P or Esc', 'Pause'],
-  ['R', 'Restart the sortie'],
-  ['M', 'Mute'],
-  ['H', 'This handbook'],
+  ['↑ / ↓', 'Pitch trim — hold to wind the nose, release to hold it', '↑ / ↓', 'Pitch trim (hold, then release)'],
+  ['← →  or  A / D', 'Bank — the bank is what turns her', '← → / A D', 'Bank — bank turns her'],
+  ['W / S  (or Shift / Ctrl)', 'Throttle up / down', 'W / S', 'Throttle up / down'],
+  ['Mouse drag', 'Steer like a yoke', 'Drag', 'Steer like a yoke'],
+  ['Mouse wheel', 'Trim the throttle', 'Wheel', 'Trim the throttle'],
+  ['SPACE', 'Drop a mail parcel', 'SPACE', 'Drop a parcel'],
+  ['C', 'Chase view ⇄ cockpit view', 'C', 'Chase ⇄ cockpit'],
+  ['P or Esc', 'Pause', 'P / Esc', 'Pause'],
+  ['R', 'Restart the sortie', 'R', 'Restart sortie'],
+  ['M', 'Mute', 'M', 'Mute'],
+  ['H', 'This handbook', 'H', 'This handbook'],
 ];
 
 export function drawHelp(ctx, W, H) {
   shade(ctx, W, H, 0.55);
-  const w = Math.min(720, W - 80), h = Math.min(640, H - 70);
+  const w = Math.min(760, W - 48), h = Math.min(640, H - 48);
   const x = W / 2 - w / 2, y = H / 2 - h / 2;
   card(ctx, x, y, w, h, 0.92);
+  const compact = h < 560;
   ctx.textAlign = 'center';
   ctx.fillStyle = MINT;
-  ctx.font = '800 30px Georgia, serif';
-  ctx.fillText('Pilot’s Handbook', W / 2, y + 52);
+  ctx.font = `800 ${compact ? 24 : 30}px Georgia, serif`;
+  ctx.fillText('Pilot’s Handbook', W / 2, y + (compact ? 38 : 52));
   ctx.fillStyle = DIM;
-  ctx.font = '600 15px system-ui, sans-serif';
-  ctx.fillText('Fly the objectives in order — the mint arrow and fjord chart always point at the next one.', W / 2, y + 80);
-
-  ctx.textAlign = 'left';
-  let cy = y + 122;
-  for (const [key, what] of CONTROLS) {
-    ctx.fillStyle = AMBER;
-    ctx.font = '800 16px system-ui, sans-serif';
-    ctx.fillText(key, x + 52, cy);
-    ctx.fillStyle = INK;
-    ctx.font = '500 16px system-ui, sans-serif';
-    ctx.fillText(what, x + 300, cy);
-    cy += 31;
+  ctx.font = '600 14.5px system-ui, sans-serif';
+  if (!compact) {
+    ctx.fillText('Fly the objectives in order — the mint arrow and fjord chart always point at the next one.', W / 2, y + 80);
   }
-  cy += 8;
-  ctx.fillStyle = DIM;
-  ctx.font = '500 15px system-ui, sans-serif';
+
   const tips = [
-    'Rings score more the nearer their centre you pass. Parcels keep your speed —',
-    'release early, into the wind, and watch the little parachute drift.',
-    'Land slow, flat and along the lanterns — watch VERT SPEED, sink under 7 m/s.',
-    'Too slow in the air and she stalls:',
-    'nose down, add power. Fuel and a whole hull are worth points at the debrief.',
+    'Rings score more the nearer their centre you pass — dead centre is PERFECT (+250).',
+    'Chain objectives quickly to build a COMBO multiplier; ✦ star stamps pay 200',
+    'and refresh the combo clock. Parcels keep your speed — the dotted arc shows',
+    'exactly where one dropped now would land. Green cross: let her go.',
+    'Land through the green glidepath gates, slow and flat along the lanterns —',
+    'sink under 7 m/s. Too high over the strip? Circle once to lose height.',
+    'Too slow in the air and she stalls: nose down, add power.',
   ];
-  for (const line of tips) { ctx.fillText(line, x + 52, cy); cy += 23; }
+  // Row metrics shrink with the card so nothing spills past its footer,
+  // however short the window: controls go two-column when compact.
+  const footerY = y + h - 24;
+  const top = y + (compact ? 62 : 122);
+  const tipLine = compact ? 17 : 21;
+  const tipsH = tips.length * tipLine + 10;
+  const cols = compact ? 2 : 1;
+  const rows = Math.ceil(CONTROLS.length / cols);
+  const rowH = Math.max(17, Math.min(28, (footerY - 34 - top - tipsH) / rows));
+  const fontPx = Math.round(Math.min(16, rowH * 0.62));
+  ctx.textAlign = 'left';
+  CONTROLS.forEach((entry, i) => {
+    const key = compact ? entry[2] : entry[0];
+    const what = compact ? entry[3] : entry[1];
+    const col = Math.floor(i / rows), row = i % rows;
+    const cx = x + 40 + col * (w / 2 - 16);
+    const cy = top + row * rowH;
+    ctx.fillStyle = AMBER;
+    ctx.font = `800 ${fontPx}px system-ui, sans-serif`;
+    ctx.fillText(key, cx, cy);
+    ctx.fillStyle = INK;
+    ctx.font = `500 ${fontPx}px system-ui, sans-serif`;
+    ctx.fillText(what, cx + (compact ? 104 : 248), cy);
+  });
+  let cy = top + rows * rowH + 8;
+  ctx.fillStyle = DIM;
+  ctx.font = `500 ${compact ? 13.5 : 15}px system-ui, sans-serif`;
+  for (const line of tips) { ctx.fillText(line, x + 40, cy); cy += tipLine; }
   ctx.textAlign = 'center';
   ctx.fillStyle = AMBER;
   ctx.font = '800 16px system-ui, sans-serif';
-  ctx.fillText('Press H or click to close', W / 2, y + h - 26);
+  ctx.fillText('Press H or click to close', W / 2, footerY);
 }
 
 export function drawPause(ctx, W, H) {
   shade(ctx, W, H, 0.5);
+  const w = Math.min(560, W - 80), h = 196;
+  const x = W / 2 - w / 2, y = H / 2 - h / 2;
+  card(ctx, x, y, w, h, 0.94);
   ctx.textAlign = 'center';
+  ctx.fillStyle = AMBER;
+  ctx.font = '700 14px system-ui, sans-serif';
+  ctx.fillText('✉  P O L A R   P O S T', W / 2, y + 40);
   ctx.fillStyle = INK;
-  ctx.font = '900 54px Georgia, serif';
-  ctx.fillText('Holding pattern', W / 2, H / 2 - 30);
+  ctx.font = '900 46px Georgia, serif';
+  ctx.fillText('Holding pattern', W / 2, y + 92);
   ctx.fillStyle = DIM;
-  ctx.font = '600 18px system-ui, sans-serif';
-  ctx.fillText('P or Esc to fly on · R to restart the sortie · H for the handbook', W / 2, H / 2 + 14);
+  ctx.font = '600 16.5px system-ui, sans-serif';
+  ctx.fillText('P or Esc — fly on', W / 2, y + 130);
+  ctx.fillText('R — restart the sortie · H — pilot’s handbook · M — mute', W / 2, y + 158);
 }
 
 export function drawDebrief(ctx, W, H, s, isBest) {
   shade(ctx, W, H, 0.55);
-  const w = Math.min(620, W - 80), h = Math.min(520, H - 80);
+  const w = Math.min(640, W - 80);
+  const rowCount = 6 + (s.bonus ? 2 + (s.bonus.stampBonus ? 1 : 0) : 0);
+  const h = Math.min(150 + rowCount * 34 + 108, H - 56);
   const x = W / 2 - w / 2, y = H / 2 - h / 2;
   card(ctx, x, y, w, h, 0.97);
   ctx.textAlign = 'center';
@@ -185,7 +234,7 @@ export function drawDebrief(ctx, W, H, s, isBest) {
   ctx.fillText(s.success ? 'Mail delivered!' : s.crashed ? 'Down in the snow' : 'Sortie over', W / 2, y + 66);
   ctx.fillStyle = DIM;
   ctx.font = '600 16px system-ui, sans-serif';
-  ctx.fillText(s.mission.title, W / 2, y + 94);
+  ctx.fillText(s.failReason || s.mission.title, W / 2, y + 94);
 
   // Grade stamp, tucked into the top-right corner clear of the stat rows
   // (its lowest point stays above the first row's text).
@@ -205,12 +254,15 @@ export function drawDebrief(ctx, W, H, s, isBest) {
   const rows = [
     ['Objectives flown', `${Math.min(s.objective, s.mission.objectives.length)} / ${s.mission.objectives.length}`],
     ['Flight time', `${mins}:${String(secs).padStart(2, '0')}  (par ${Math.floor(s.mission.par / 60)}:${String(s.mission.par % 60).padStart(2, '0')})`],
-    ['Fuel remaining', Math.round(s.fuel) + '%'],
-    ['Hull', Math.round(s.hull) + '%'],
+    ['Perfect passes', String(s.perfects || 0)],
+    ['Best combo', s.maxCombo >= 2 ? '×' + s.maxCombo : '—'],
+    ['Star stamps ✦', `${s.stampsGot || 0} / ${(s.stamps || []).length}`],
+    ['Fuel · hull remaining', `${Math.round(s.fuel)}% · ${Math.round(s.hull)}%`],
   ];
   if (s.bonus) {
     rows.push(['Time bonus', '+' + s.bonus.timeBonus]);
     rows.push(['Fuel & hull bonus', '+' + s.bonus.careBonus]);
+    if (s.bonus.stampBonus) rows.push(['Full stamp set bonus', '+' + s.bonus.stampBonus]);
   }
   ctx.textAlign = 'left';
   let cy = y + 150;
@@ -223,7 +275,7 @@ export function drawDebrief(ctx, W, H, s, isBest) {
     ctx.textAlign = 'right';
     ctx.fillText(value, x + w - 64, cy);
     ctx.textAlign = 'left';
-    cy += 36;
+    cy += 34;
   }
   cy += 10;
   ctx.strokeStyle = 'rgba(140,200,250,0.4)';
@@ -234,5 +286,5 @@ export function drawDebrief(ctx, W, H, s, isBest) {
   ctx.fillText('SCORE  ' + s.score + (isBest ? '   ·   NEW BEST' : ''), W / 2, cy + 22);
   ctx.fillStyle = DIM;
   ctx.font = '600 16px system-ui, sans-serif';
-  ctx.fillText('Enter — fly it again · 1–3 — another mission · Esc — title', W / 2, y + h - 30);
+  ctx.fillText('Click or Enter — fly it again · 1–4 — another mission · Esc — title', W / 2, y + h - 28);
 }

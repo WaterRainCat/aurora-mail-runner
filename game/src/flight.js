@@ -29,6 +29,13 @@ export function newSortie(mission) {
     landed: false,
     stallWarned: false,
     dropCooldown: 0,
+    scrapeCooldown: 0, // grace after a scrape so one ridge cannot triple-hit
+    combo: 0,            // consecutive objectives banked inside the combo clock
+    comboTimer: 0,       // seconds left to keep the chain alive
+    maxCombo: 0,
+    perfects: 0,         // dead-centre rings / bullseye drops / greased landings
+    stamps: (mission.stamps || []).map((st) => ({ ...st, got: false })),
+    stampsGot: 0,
   };
 }
 
@@ -56,10 +63,32 @@ export function objectiveInfo(s) {
   return { objective: o, dist, bearing, dy };
 }
 
-function pushEvent(s, kind, text, points) {
-  s.events.push({ kind, text, points: points || 0 });
+function pushEvent(s, kind, text, points, pos) {
+  s.events.push({ kind, text, points: points || 0, pos: pos || null, combo: s.combo });
   if (points) s.score += points;
 }
+
+// Bank an objective: quality 0..1 (1 = dead centre). Chaining objectives
+// inside the combo clock multiplies the take, and a near-perfect pass pays
+// a flat bonus — the reason to fly the line, not just near it.
+function awardObjective(s, base, label, quality, pos) {
+  s.combo = s.comboTimer > 0 ? s.combo + 1 : 1;
+  s.comboTimer = 50;
+  s.maxCombo = Math.max(s.maxCombo, s.combo);
+  const perfect = quality >= 0.68;
+  if (perfect) s.perfects += 1;
+  const comboBonus = Math.round(base * 0.18 * Math.min(s.combo - 1, 6));
+  const perfectBonus = perfect ? 250 : 0;
+  const pts = base + comboBonus + perfectBonus;
+  const tags = [];
+  if (perfect) tags.push('PERFECT');
+  if (s.combo >= 2) tags.push('COMBO ×' + s.combo);
+  pushEvent(s, perfect ? 'perfect' : 'good',
+    label + (tags.length ? ' — ' + tags.join(' · ') : ''), pts, pos);
+  return pts;
+}
+
+function breakCombo(s) { s.combo = 0; s.comboTimer = 0; }
 
 // Advance the sortie by dt seconds under the pilot's input
 // {pitch, roll, throttleDelta} each in -1..1 (throttleDelta scaled by dt).
@@ -67,6 +96,11 @@ export function stepFlight(s, input, dt) {
   if (s.finished) return;
   s.time += dt;
   s.dropCooldown = Math.max(0, s.dropCooldown - dt);
+  s.scrapeCooldown = Math.max(0, s.scrapeCooldown - dt);
+  if (s.comboTimer > 0) {
+    s.comboTimer -= dt;
+    if (s.comboTimer <= 0) s.combo = 0;
+  }
   const m = s.mission;
 
   // --- controls: bank turns the plane, pitch trades speed for height ---
@@ -103,20 +137,32 @@ export function stepFlight(s, input, dt) {
 
   stepParcels(s, dt);
   checkObjective(s);
+  checkParcelsExhausted(s);
+  checkStamps(s);
   checkGround(s);
 }
 
 // Release a parcel: it keeps the plane's velocity, then gravity and drag
 // take it. Judged where it lands against the current drop circle.
 export function dropParcel(s) {
-  if (s.finished || s.dropCooldown > 0 || s.parcelsLeft <= 0) return false;
+  if (s.finished || s.dropCooldown > 0) return false;
+  if (s.parcelsLeft <= 0) {
+    s.dropCooldown = 0.9; // throttle the warning, not a silent dead key
+    pushEvent(s, 'warn', 'No parcels left in the hold');
+    return false;
+  }
   s.dropCooldown = 1.1;
   s.parcelsLeft -= 1;
   const f = forwardVector(s);
+  const cur = s.mission.objectives[s.objective];
   s.parcels.push({
     x: s.pos.x, y: s.pos.y - 3, z: s.pos.z,
     vx: f.x * s.speed, vy: f.y * s.speed - 2, vz: f.z * s.speed,
     spin: 0,
+    // Judged against the objective that was current at release, never
+    // against whatever objective happens to be current when it lands —
+    // a second parcel in the air must not be scored on the next village.
+    targetIdx: cur && cur.type === 'drop' ? s.objective : -1,
   });
   pushEvent(s, 'drop', 'Parcel away');
   return true;
@@ -132,15 +178,24 @@ function stepParcels(s, dt) {
     const ground = Math.max(terrainHeight(p.x, p.z), 0);
     if (p.y <= ground + 1 && !p.done) {
       p.done = true; p.y = ground + 1;
-      const o = s.mission.objectives[s.objective];
+      // Only the parcel released for the still-current drop objective is
+      // judged. One released earlier (its village already delivered by a
+      // sister parcel, or released during a ring) just thuds into the snow
+      // with no award and no combo penalty.
+      const o = p.targetIdx === s.objective
+        ? s.mission.objectives[s.objective] : null;
       if (o && o.type === 'drop') {
         const d = Math.hypot(p.x - o.x, p.z - o.z);
         if (d <= o.r) {
-          const pts = Math.round(600 + 500 * (1 - d / o.r));
-          pushEvent(s, 'good', `Delivered to ${o.label} — ${Math.round(d)} m from the lanterns`, pts);
+          const base = Math.round(600 + 500 * (1 - d / o.r));
+          awardObjective(s, base,
+            `Delivered to ${o.label} — ${Math.round(d)} m from the lanterns`,
+            1 - d / o.r, { x: p.x, y: p.y, z: p.z });
           s.objective += 1;
         } else {
-          pushEvent(s, 'bad', `Parcel missed ${o.label} by ${Math.round(d - o.r)} m`);
+          breakCombo(s);
+          pushEvent(s, 'bad', `Parcel missed ${o.label} by ${Math.round(d - o.r)} m`,
+            0, { x: p.x, y: p.y, z: p.z });
         }
       }
     }
@@ -148,14 +203,61 @@ function stepParcels(s, dt) {
   s.parcels = s.parcels.filter((p) => !p.done || s.time - (p.doneAt ??= s.time) < 6);
 }
 
+// No soft-lock: if the current objective needs a drop but the hold is
+// empty and no parcel still in the air was released for it, the sortie
+// cannot be completed — end it plainly instead of leaving her circling.
+function checkParcelsExhausted(s) {
+  if (s.finished) return;
+  const o = s.mission.objectives[s.objective];
+  if (!o || o.type !== 'drop' || s.parcelsLeft > 0) return;
+  const inbound = s.parcels.some((p) => !p.done && p.targetIdx === s.objective);
+  if (inbound) return;
+  s.failReason = `Out of parcels for ${o.label} — the mail stays aboard`;
+  pushEvent(s, 'bad', s.failReason + ' · R to refly');
+  finishSortie(s, false);
+}
+
 function checkObjective(s) {
   const o = s.mission.objectives[s.objective];
-  if (!o || o.type !== 'ring') return;
+  if (!o || o.type !== 'ring') { s._ringBest = null; return; }
   const d = Math.hypot(s.pos.x - o.x, s.pos.y - o.y, s.pos.z - o.z);
-  if (d < o.r) {
-    const pts = Math.round(500 + 600 * (1 - d / o.r));
-    pushEvent(s, 'good', d < o.r * 0.35 ? 'Dead centre through the ring' : 'Through the ring', pts);
-    s.objective += 1;
+  // Judge the pass by the closest approach to the centre, not by the
+  // distance at the rim where she first enters the ring's sphere.
+  if (d < o.r * 1.7) {
+    if (!s._ringBest || s._ringBest.idx !== s.objective) {
+      s._ringBest = { idx: s.objective, minD: d };
+    } else if (d < s._ringBest.minD) {
+      s._ringBest.minD = d;
+    }
+    const best = s._ringBest.minD;
+    const passed = best < o.r && (d > best + 7 || d > o.r * 1.15);
+    if (passed) {
+      const base = Math.round(500 + 600 * (1 - best / o.r));
+      awardObjective(s, base,
+        best < o.r * 0.35 ? 'Dead centre through the ring' : 'Through the ring',
+        1 - best / o.r, { x: o.x, y: o.y, z: o.z });
+      s.objective += 1;
+      s._ringBest = null;
+    }
+  } else if (s._ringBest && s._ringBest.idx === s.objective && s._ringBest.minD >= o.r) {
+    s._ringBest = null; // flew past outside the rim; a fresh approach re-arms
+  }
+}
+
+// Golden star stamps: fly within 36 m to collect. They refresh the combo
+// clock without advancing the objective list — a detour that pays.
+function checkStamps(s) {
+  for (const st of s.stamps) {
+    if (st.got) continue;
+    const d = Math.hypot(s.pos.x - st.x, s.pos.y - st.y, s.pos.z - st.z);
+    if (d < 36) {
+      st.got = true;
+      s.stampsGot += 1;
+      if (s.combo > 0) s.comboTimer = Math.max(s.comboTimer, 35);
+      pushEvent(s, 'stamp',
+        `Star stamp collected (${s.stampsGot}/${s.stamps.length})`,
+        200, { x: st.x, y: st.y, z: st.z });
+    }
   }
 }
 
@@ -173,7 +275,8 @@ function checkGround(s) {
     s.landed = true;
     if (o && o.type === 'land' && o.runway === strip) {
       const softness = Math.round(500 + 500 * clamp(1 + sink / 7, 0, 1));
-      pushEvent(s, 'good', `Touchdown on the ${strip.name}`, softness);
+      awardObjective(s, softness, `Touchdown on the ${strip.name}`,
+        clamp(1 + sink / 7, 0, 1), { x: s.pos.x, y: s.pos.y, z: s.pos.z });
       s.objective += 1;
       finishSortie(s, true);
     } else {
@@ -183,7 +286,14 @@ function checkGround(s) {
     }
     return;
   }
-  // Rough arrival.
+  // Rough arrival. A short grace period after each scrape: bouncing along
+  // a rising ridge must not stack three hull hits inside a second.
+  if (s.scrapeCooldown > 0) {
+    s.pos.y = ground + 4;
+    s.pitch = Math.max(s.pitch, 0.1);
+    return;
+  }
+  s.scrapeCooldown = 1.2;
   const severity = clamp((-sink - 4) / 14, 0, 1) + (strip ? 0 : 0.35);
   s.hull -= Math.round(18 + severity * 70);
   s.pos.y = ground + 3;
@@ -195,7 +305,9 @@ function checkGround(s) {
     pushEvent(s, 'bad', strip ? 'Heavy arrival — the mail plane is done' : 'Into the snow — the mail plane is done');
     finishSortie(s, false);
   } else {
-    pushEvent(s, 'bad', `Scraped the ground — hull ${s.hull}%`);
+    breakCombo(s);
+    pushEvent(s, 'bad', `Scraped the ground — hull ${s.hull}%`,
+      0, { x: s.pos.x, y: s.pos.y, z: s.pos.z });
   }
 }
 
@@ -208,8 +320,9 @@ export function finishSortie(s, success) {
   if (success) {
     const timeBonus = Math.max(0, Math.round((s.mission.par - s.time) * 6));
     const careBonus = Math.round(s.fuel * 4 + s.hull * 4);
-    s.score += timeBonus + careBonus;
-    s.bonus = { timeBonus, careBonus };
+    const stampBonus = s.stampsGot === s.stamps.length && s.stamps.length > 0 ? 500 : 0;
+    s.score += timeBonus + careBonus + stampBonus;
+    s.bonus = { timeBonus, careBonus, stampBonus };
   }
 }
 

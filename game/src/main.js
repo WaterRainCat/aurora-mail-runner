@@ -4,7 +4,7 @@
 
 import { MISSIONS, fjordCentreX } from './world.js';
 import { newSortie, stepFlight, dropParcel } from './flight.js';
-import { renderScene } from './render3d.js';
+import { renderScene, spawnBurst } from './render3d.js';
 import { drawHud, drawToasts } from './hud.js';
 import { drawTitle, drawHelp, drawPause, drawDebrief, missionCardRects } from './screens.js';
 import { Input } from './input.js';
@@ -30,7 +30,12 @@ resize();
 // Best score per mission, kept between visits.
 const BEST_KEY = 'aurora-mail-runner-best';
 let best = {};
-try { best = JSON.parse(localStorage.getItem(BEST_KEY) || '{}'); } catch { best = {}; }
+try {
+  const parsed = JSON.parse(localStorage.getItem(BEST_KEY) || '{}');
+  // A hand-edited or corrupted value must not break the title screen:
+  // only a plain object of scores is trusted.
+  best = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+} catch { best = {}; }
 function saveBest(missionId, score) {
   if (score <= (best[missionId] || 0)) return false;
   best[missionId] = score;
@@ -51,6 +56,7 @@ function startMission(index) {
   missionIndex = index;
   sortie = newSortie(MISSIONS[index]);
   toasts = [];
+  view = 'chase'; // every sortie starts in chase, whatever C did on the title
   state = 'flying';
   sound.wake();
   statusEl.textContent = MISSIONS[index].title + ' — ' + MISSIONS[index].brief;
@@ -79,8 +85,8 @@ function backdropSortie(t) {
   // Camera a little farther back and below her, so the plane rides in the
   // open band between the subtitle and the mission cards instead of hiding
   // behind them.
-  s.camBack = 44;
-  s.camUp = -4;
+  s.camBack = 46;
+  s.camUp = 1;
   return s;
 }
 
@@ -135,10 +141,17 @@ const input = new Input(canvas, (action, arg) => {
 function pumpEvents() {
   for (const e of sortie.events.splice(0)) {
     toasts.push({ ...e, at: clock });
-    if (e.kind === 'good') sound.ringChime();
+    if (e.kind === 'perfect') { sound.perfectChime(e.combo); spawnBurst('perfect', e.pos, clock); }
+    else if (e.kind === 'good') {
+      sound.ringChime(e.combo);
+      spawnBurst(e.text.startsWith('Touchdown') ? 'snow'
+        : e.text.startsWith('Delivered') ? 'parcel' : 'ring', e.pos, clock);
+      if (e.text.startsWith('Touchdown')) sound.touchdown();
+    }
+    else if (e.kind === 'stamp') { sound.stampChime(); spawnBurst('stamp', e.pos, clock); }
     else if (e.kind === 'drop') sound.parcelThud();
     else if (e.kind === 'warn') sound.warning();
-    else if (e.kind === 'bad') sound.scrape();
+    else if (e.kind === 'bad') { sound.scrape(); spawnBurst('scrape', e.pos, clock); }
     statusEl.textContent = e.text;
   }
   toasts = toasts.filter((t) => clock - t.at < 3.6);
@@ -152,16 +165,22 @@ function poseForShot(n) {
   // a ridge face), with fuel burnt down to match the clock on the HUD.
   const poses = [
     null,
-    // Cover: over the channel, ring ahead against aurora sky and water.
-    { mission: 0, objective: 3, pos: [-60, 272, -425], heading: -0.3, pitch: 0.09, roll: 0.16, speed: 58, score: 1840, time: 47, fuel: 85, throttle: 0.72, toast: 'Through the ring', points: 920 },
-    // Parcel under its parachute beside her, Lumen Bay and its drop circle
-    // large and unobstructed below.
-    { mission: 1, objective: 2, pos: [360, 172, -13], heading: 0.73, pitch: -0.11, roll: -0.1, speed: 52, score: 2210, time: 96, fuel: 59, throttle: 0.58, parcel: [512, 144, -90], toast: 'Parcel away — drift her onto the lanterns', points: 0 },
-    // Final approach to Nordlys, tank honestly part-spent at 2:12.
-    { mission: 0, objective: 5, pos: [-552, 150, -1020], heading: 0.02, pitch: -0.06, roll: 0.04, speed: 43, score: 3980, time: 132, fuel: 60, throttle: 0.46, toast: 'Final approach — slow, flat, along the lanterns', points: 0 },
-    // Storm cockpit: ring ahead over the channel, aurora and water to port,
-    // village lights below the snow slope to starboard.
-    { mission: 2, objective: 3, pos: [92, 346, -255], heading: 0.28, pitch: 0.04, roll: 0.16, speed: 59, score: 2620, time: 76, fuel: 39, throttle: 0.74, cockpit: true, toast: 'Gusts over the fjord — steady hands', points: 0 },
+    // Cover: over the open channel, ring ahead against aurora sky with
+    // the water below, PERFECT sparks from the ring just threaded still
+    // trailing her. Points are the real award maths: dead-centre base
+    // 1100 + combo-3 bonus 396 + PERFECT 250 = 1746.
+    { mission: 0, objective: 3, pos: [40, 235, -520], heading: -0.63, pitch: 0.1, roll: 0.14, speed: 58, score: 4380, time: 52, fuel: 83, throttle: 0.72, combo: 3, stampsGot: 2, parcelsLeft: 2, toast: 'Dead centre through the ring — PERFECT · COMBO ×3', points: 1746, burst: 'perfect', burstAt: [25, 238, -545] },
+    // Northbound over Nordlys at first light: dotted arc ending in a
+    // green cross inside the lantern circle, aurora fading over the
+    // fjord beyond. Two drops done, this one to come, two spare.
+    { mission: 3, objective: 5, pos: [-585, 110, -1302], heading: 0.05, pitch: -0.15, roll: 0.12, speed: 58, camBack: 50, camUp: 6, score: 3600, time: 66, fuel: 63, throttle: 0.55, combo: 3, stampsGot: 3, parcelsLeft: 3, toast: 'Nordlys below — green cross in the lanterns', points: 0 },
+    // Final approach to Nordlys through the last glidepath gate, strip
+    // and approach lights large ahead, tank honestly part-spent at 2:12.
+    { mission: 0, objective: 5, pos: [-565, 72, -1085], heading: 0.05, pitch: -0.07, roll: -0.05, speed: 41, score: 4710, time: 132, fuel: 60, throttle: 0.44, combo: 5, stampsGot: 4, parcelsLeft: 2, toast: 'Final approach — through the glidepath gates', points: 0 },
+    // Dawn Express: climbing north along the channel bend toward the
+    // last ring, first-light sky and aurora above, fjord water below.
+    // All three drops done, two spare parcels still in the hold.
+    { mission: 3, objective: 6, pos: [-250, 280, -1150], heading: -0.18, pitch: 0.14, roll: -0.08, speed: 61, score: 4300, time: 78, fuel: 60, throttle: 0.7, combo: 4, stampsGot: 4, parcelsLeft: 2, toast: 'Dawn Express — sunrise gilding the fjord', points: 0 },
   ];
   const p = poses[n];
   if (!p) return false;
@@ -180,14 +199,26 @@ function poseForShot(n) {
   if (p.parcel) {
     sortie.parcels.push({
       x: p.parcel[0], y: p.parcel[1], z: p.parcel[2],
-      vx: 18, vy: -16, vz: -30, spin: 1.2,
+      vx: 20, vy: -14, vz: -16, spin: 1.2, targetIdx: p.objective,
     });
-    sortie.parcelsLeft = 3;
   }
+  if (p.parcelsLeft !== undefined) sortie.parcelsLeft = p.parcelsLeft;
+  if (p.camUp !== undefined) sortie.camUp = p.camUp;
+  if (p.camBack !== undefined) sortie.camBack = p.camBack;
+  sortie.combo = p.combo || 0;
+  sortie.comboTimer = p.combo ? 38 : 0;
+  sortie.maxCombo = p.combo || 0;
+  sortie.stampsGot = p.stampsGot || 0;
+  sortie.stamps.forEach((st, i) => { st.got = i < (p.stampsGot || 0); });
   view = p.cockpit ? 'cockpit' : 'chase';
   state = 'flying';
   clock = 14.35;
-  toasts = [{ kind: 'good', text: p.toast, points: p.points, at: clock - 0.4 }];
+  if (p.burst && p.burstAt) {
+    // Pre-age the burst into the frozen shot clock so the still shows
+    // sparks mid-flight instead of a burst long dead by first draw.
+    spawnBurst(p.burst, { x: p.burstAt[0], y: p.burstAt[1], z: p.burstAt[2] }, clock, 0.18);
+  }
+  toasts = [{ kind: p.burst === 'perfect' ? 'perfect' : 'good', text: p.toast, points: p.points, at: clock - 0.4 }];
   return true;
 }
 const shotMode = shotParam ? poseForShot(Number(shotParam)) : false;
@@ -205,9 +236,10 @@ function frame(now) {
     sound.updateFlight(0, 0, false);
   } else if (state === 'help') {
     const under = helpReturn === 'title' ? backdropSortie(clock) : sortie;
-    renderScene(ctx, W, H, under, view, clock);
-    if (helpReturn !== 'title') drawHud(ctx, W, H, sortie);
+    const cam = renderScene(ctx, W, H, under, view, clock);
+    if (helpReturn !== 'title') drawHud(ctx, W, H, sortie, cam, view);
     drawHelp(ctx, W, H);
+    sound.updateFlight(0, 0, false); // handbook open = engine hushed, like pause
   } else {
     if (state === 'flying' && !shotMode) {
       const controls = input.read();
@@ -216,11 +248,11 @@ function frame(now) {
       pumpEvents();
       if (sortie.finished) finishToDebrief();
     }
-    renderScene(ctx, W, H, sortie, view, clock);
+    const cam = renderScene(ctx, W, H, sortie, view, clock);
     // The debrief stands alone over the scene — no HUD tapes or toasts
     // peeking out from behind its panel.
     if (state !== 'debrief') {
-      drawHud(ctx, W, H, sortie);
+      drawHud(ctx, W, H, sortie, cam, view);
       drawToasts(ctx, W, toasts, clock);
     }
     if (state === 'paused') drawPause(ctx, W, H);
