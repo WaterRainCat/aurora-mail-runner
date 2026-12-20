@@ -1,0 +1,283 @@
+// Heads-up display: compass ribbon, speed and altitude tapes, objective
+// banner with a bearing pointer, fuel/throttle/hull bars and a fjord minimap.
+// Drawn over the 3D scene in both chase and cockpit views.
+
+import { clamp, VILLAGES, RUNWAYS, fjordCentreX } from './world.js';
+import { objectiveInfo, sinkRate, STALL_SPEED } from './flight.js';
+
+const INK = '#eaf4ff';
+const DIM = 'rgba(190,214,240,0.82)';
+const AMBER = '#ffb84a';
+const MINT = '#3dffc0';
+
+function panel(ctx, x, y, w, h, alpha) {
+  ctx.fillStyle = `rgba(8,16,34,${alpha ?? 0.62})`;
+  ctx.strokeStyle = 'rgba(140,190,240,0.4)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 10);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function compassRibbon(ctx, W, headingDeg) {
+  const w = Math.min(520, W * 0.44), x = W / 2 - w / 2, y = 14, h = 40;
+  panel(ctx, x, y, w, h, 0.55);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x + 4, y, w - 8, h); ctx.clip();
+  const pxPerDeg = w / 110;
+  const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+  ctx.textAlign = 'center';
+  for (let d = -70; d <= 70; d += 5) {
+    const deg = ((Math.round(headingDeg / 5) * 5 + d) % 360 + 360) % 360;
+    let rel = deg - headingDeg;
+    while (rel > 180) rel -= 360;
+    while (rel < -180) rel += 360;
+    const px = W / 2 + rel * pxPerDeg;
+    if (px < x + 8 || px > x + w - 8) continue;
+    const major = deg % 45 === 0;
+    ctx.strokeStyle = major ? INK : DIM;
+    ctx.lineWidth = major ? 2 : 1;
+    ctx.beginPath();
+    ctx.moveTo(px, y + h - 6);
+    ctx.lineTo(px, y + h - (major ? 16 : 11));
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = deg === 0 ? MINT : INK;
+      ctx.font = '700 17px system-ui, sans-serif';
+      ctx.fillText(names[deg], px, y + 20);
+    } else if (deg % 30 === 0) {
+      ctx.fillStyle = DIM;
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.fillText(String(deg / 10).padStart(2, '0'), px, y + 19);
+    }
+  }
+  ctx.restore();
+  // Centre caret and digital heading.
+  ctx.fillStyle = AMBER;
+  ctx.beginPath();
+  ctx.moveTo(W / 2 - 8, y + h + 2);
+  ctx.lineTo(W / 2 + 8, y + h + 2);
+  ctx.lineTo(W / 2, y + h + 13);
+  ctx.closePath();
+  ctx.fill();
+  ctx.font = '800 19px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = INK;
+  ctx.fillText(String(Math.round(headingDeg)).padStart(3, '0') + '°', W / 2, y + h + 34);
+}
+
+function tape(ctx, x, y, h, label, value, unit, frac, warn) {
+  const w = 92;
+  panel(ctx, x, y, w, h, 0.58);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = DIM;
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillText(label, x + w / 2, y + 20);
+  ctx.fillStyle = warn ? '#ff6a5a' : INK;
+  ctx.font = '800 31px system-ui, sans-serif';
+  ctx.fillText(value, x + w / 2, y + 56);
+  ctx.fillStyle = DIM;
+  ctx.font = '600 12px system-ui, sans-serif';
+  ctx.fillText(unit, x + w / 2, y + 74);
+  // Vertical bar showing where in the range we are.
+  const bx = x + w / 2 - 5, by = y + 86, bh = h - 104;
+  ctx.fillStyle = 'rgba(120,160,210,0.25)';
+  ctx.fillRect(bx, by, 10, bh);
+  const fh = clamp(frac, 0, 1) * bh;
+  ctx.fillStyle = warn ? '#ff6a5a' : MINT;
+  ctx.fillRect(bx, by + bh - fh, 10, fh);
+}
+
+function bar(ctx, x, y, w, label, frac, colour, text) {
+  ctx.textAlign = 'left';
+  ctx.fillStyle = DIM;
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillText(label, x, y + 4);
+  const bx = x + 74, bw = w - 74 - 52;
+  ctx.fillStyle = 'rgba(120,160,210,0.25)';
+  ctx.beginPath(); ctx.roundRect(bx, y - 7, bw, 13, 6); ctx.fill();
+  ctx.fillStyle = colour;
+  if (frac > 0.01) {
+    ctx.beginPath(); ctx.roundRect(bx, y - 7, Math.max(12, bw * clamp(frac, 0, 1)), 13, 6); ctx.fill();
+  }
+  ctx.fillStyle = INK;
+  ctx.font = '700 13px system-ui, sans-serif';
+  ctx.fillText(text, bx + bw + 8, y + 4);
+}
+
+function objectiveBanner(ctx, W, s) {
+  const info = objectiveInfo(s);
+  const w = 372, x = 16, y = 16;
+  panel(ctx, x, y, w, 104, 0.62);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = AMBER;
+  ctx.font = '800 15px system-ui, sans-serif';
+  ctx.fillText(s.mission.title.toUpperCase(), x + 16, y + 26);
+  ctx.fillStyle = INK;
+  ctx.font = '600 16px system-ui, sans-serif';
+  let line = 'Sortie complete';
+  if (info) {
+    const o = info.objective;
+    const n = `${s.objective + 1}/${s.mission.objectives.length}`;
+    if (o.type === 'ring') line = `${n}  Thread the aurora ring`;
+    else if (o.type === 'drop') line = `${n}  Drop on ${o.label} (SPACE)`;
+    else line = `${n}  Land on the ${o.label}`;
+  }
+  ctx.fillText(line, x + 16, y + 52);
+  ctx.fillStyle = DIM;
+  ctx.font = '600 14px system-ui, sans-serif';
+  const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60);
+  ctx.fillText(
+    `Score ${s.score}   ·   ${mins}:${String(secs).padStart(2, '0')}   ·   Parcels ${s.parcelsLeft}`,
+    x + 16, y + 78,
+  );
+  if (info) {
+    // Bearing pointer: an arrow rotated to the objective relative to nose.
+    const ax = x + w - 44, ay = y + 52;
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(info.bearing);
+    ctx.fillStyle = MINT;
+    ctx.beginPath();
+    ctx.moveTo(0, -19); ctx.lineTo(11, 12); ctx.lineTo(0, 5); ctx.lineTo(-11, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = INK;
+    ctx.font = '700 13px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(info.dist >= 1000 ? (info.dist / 1000).toFixed(1) + ' km' : Math.round(info.dist) + ' m', ax, y + 92);
+  }
+}
+
+function minimap(ctx, W, H, s) {
+  const size = Math.min(196, H * 0.27);
+  const x = W - size - 16, y = H - size - 16;
+  panel(ctx, x, y, size, size, 0.6);
+  // World window: x -1900..1900, z -3100..2700 (north up).
+  const mx = (wx) => x + ((wx + 1900) / 3800) * size;
+  const mz = (wz) => y + ((wz + 3100) / 5800) * size;
+  ctx.save();
+  ctx.beginPath(); ctx.roundRect(x + 3, y + 3, size - 6, size - 6, 8); ctx.clip();
+  ctx.fillStyle = 'rgba(24,44,80,0.9)';
+  ctx.fillRect(x, y, size, size);
+  // Fjord water ribbon.
+  ctx.strokeStyle = 'rgba(70,140,220,0.85)';
+  ctx.lineWidth = size * 0.045;
+  ctx.beginPath();
+  for (let z = -3100; z <= 2700; z += 160) {
+    const px = mx(fjordCentreX(z)), py = mz(z);
+    if (z === -3100) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  // Villages as warm dots, strips as pale ticks.
+  for (const v of VILLAGES) {
+    ctx.fillStyle = '#ffca6a';
+    ctx.beginPath(); ctx.arc(mx(v.x), mz(v.z), 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = '#dfeaff';
+  ctx.lineWidth = 3;
+  for (const r of RUNWAYS) {
+    ctx.beginPath();
+    ctx.moveTo(mx(r.x), mz(r.z - r.length / 2));
+    ctx.lineTo(mx(r.x), mz(r.z + r.length / 2));
+    ctx.stroke();
+  }
+  // Remaining objectives, current one pulsing mint.
+  s.mission.objectives.forEach((o, i) => {
+    if (i < s.objective) return;
+    ctx.fillStyle = i === s.objective ? MINT : 'rgba(160,220,255,0.75)';
+    ctx.beginPath();
+    ctx.arc(mx(o.x), mz(o.z), i === s.objective ? 5 : 3.4, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  // The plane, a little amber arrow.
+  ctx.save();
+  ctx.translate(mx(s.pos.x), mz(s.pos.z));
+  ctx.rotate(s.heading);
+  ctx.fillStyle = AMBER;
+  ctx.beginPath();
+  ctx.moveTo(0, -9); ctx.lineTo(6, 7); ctx.lineTo(0, 3.5); ctx.lineTo(-6, 7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.restore();
+  ctx.fillStyle = DIM;
+  ctx.font = '700 11px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('N ↑  FJORD CHART', x + 10, y + 17);
+}
+
+// Transient event toasts stacked under the compass.
+export function drawToasts(ctx, W, toasts, now) {
+  ctx.textAlign = 'center';
+  let y = 156;
+  for (const toast of toasts) {
+    const age = now - toast.at;
+    if (age > 3.4) continue;
+    const alpha = age < 0.18 ? age / 0.18 : age > 2.8 ? (3.4 - age) / 0.6 : 1;
+    ctx.globalAlpha = clamp(alpha, 0, 1);
+    ctx.font = '800 24px system-ui, sans-serif';
+    const text = toast.points ? `${toast.text}  +${toast.points}` : toast.text;
+    const w = ctx.measureText(text).width + 44;
+    panel(ctx, W / 2 - w / 2, y - 30, w, 44, 0.66);
+    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : MINT;
+    ctx.fillText(text, W / 2, y);
+    y += 54;
+  }
+  ctx.globalAlpha = 1;
+}
+
+// The whole HUD for one frame of flight.
+export function drawHud(ctx, W, H, s) {
+  const headingDeg = ((s.heading * 180) / Math.PI % 360 + 360) % 360;
+  compassRibbon(ctx, W, headingDeg);
+  objectiveBanner(ctx, W, s);
+
+  const tapeH = Math.min(300, H * 0.42);
+  const tapeY = H / 2 - tapeH / 2;
+  tape(ctx, 16, tapeY, tapeH, 'AIRSPEED',
+    String(Math.round(s.speed * 1.94)), 'knots · ' + Math.round(s.speed) + ' m/s',
+    s.speed / 100, s.speed < STALL_SPEED + 4);
+  tape(ctx, W - 108, tapeY, tapeH, 'ALTITUDE',
+    String(Math.round(s.pos.y * 3.28)), 'feet · ' + Math.round(s.pos.y) + ' m',
+    s.pos.y / 700, false);
+
+  // Vertical speed under the airspeed tape. On a landing objective the
+  // touchdown limit is a sink of 7 m/s, so the readout turns red past it
+  // (amber when sinking hard anywhere else) — trim with short ↑/↓ taps.
+  const sink = sinkRate(s);
+  const landing = s.mission.objectives[s.objective]?.type === 'land';
+  const vsColour = landing && sink < -7 ? '#ff6a5a' : sink < -9 ? AMBER : INK;
+  const vsY = tapeY + tapeH + 10;
+  if (vsY + 72 <= H - 128) {
+  panel(ctx, 16, vsY, 92, 72, 0.58);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = DIM;
+  ctx.font = '700 12px system-ui, sans-serif';
+  ctx.fillText('VERT SPEED', 62, vsY + 20);
+  ctx.fillStyle = vsColour;
+  ctx.font = '800 27px system-ui, sans-serif';
+  ctx.fillText((sink > 0 ? '+' : '') + sink.toFixed(1), 62, vsY + 50);
+  ctx.fillStyle = landing ? (sink < -7 ? '#ff6a5a' : MINT) : DIM;
+  ctx.font = '600 11px system-ui, sans-serif';
+  ctx.fillText(landing ? 'm/s · land > −7' : 'm/s', 62, vsY + 66);
+  }
+
+  // Bottom-left systems panel.
+  const pw = 372, ph = 108, px = 16, py = H - ph - 16;
+  panel(ctx, px, py, pw, ph, 0.62);
+  bar(ctx, px + 16, py + 30, pw - 32, 'THROTTLE', s.throttle, AMBER, Math.round(s.throttle * 100) + '%');
+  bar(ctx, px + 16, py + 60, pw - 32, 'FUEL', s.fuel / 100, s.fuel < 18 ? '#ff6a5a' : MINT, Math.round(s.fuel) + '%');
+  bar(ctx, px + 16, py + 90, pw - 32, 'HULL', s.hull / 100, s.hull < 40 ? '#ff6a5a' : '#8fd0ff', Math.round(s.hull) + '%');
+
+  minimap(ctx, W, H, s);
+
+  if (s.fuel <= 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff6a5a';
+    ctx.font = '800 22px system-ui, sans-serif';
+    ctx.fillText('TANK DRY — glide her in', W / 2, H * 0.2);
+  }
+}

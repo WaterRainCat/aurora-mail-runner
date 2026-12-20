@@ -1,0 +1,583 @@
+// Software 3D renderer on a 2D canvas: aurora sky, a heightfield fjord with
+// snow ridges and open water, lit villages, pine forest, ice runways, glowing
+// mail rings and drop circles. Painter's algorithm throughout — far things
+// first, fog blending everything into the polar night.
+
+import {
+  clamp, lerp, hashRand, terrainHeight, VILLAGES, RUNWAYS, housesOf, treeInCell,
+} from './world.js';
+import { drawMailPlane, drawCockpit } from './planeArt.js';
+
+const FOG = [43, 58, 102];       // horizon haze the terrain melts into
+const WATER = [22, 54, 98];
+
+function mixRgb(a, b, t) {
+  return `rgb(${Math.round(lerp(a[0], b[0], t))},${Math.round(lerp(a[1], b[1], t))},${Math.round(lerp(a[2], b[2], t))})`;
+}
+
+// Camera basis from heading/pitch/roll; project() maps world -> screen.
+export class Camera {
+  constructor(W, H) {
+    this.W = W; this.H = H;
+    this.focal = H * 1.12;
+  }
+  place(pos, heading, pitch, roll) {
+    this.pos = pos;
+    const cp = Math.cos(pitch);
+    this.fwd = { x: Math.sin(heading) * cp, y: Math.sin(pitch), z: -Math.cos(heading) * cp };
+    let right = { x: -this.fwd.z, y: 0, z: this.fwd.x };
+    const rl = Math.hypot(right.x, right.z) || 1;
+    right = { x: right.x / rl, y: 0, z: right.z / rl };
+    const up0 = {
+      x: right.y * this.fwd.z - right.z * this.fwd.y,
+      y: right.z * this.fwd.x - right.x * this.fwd.z,
+      z: right.x * this.fwd.y - right.y * this.fwd.x,
+    };
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    this.right = {
+      x: right.x * cr - up0.x * sr,
+      y: right.y * cr - up0.y * sr,
+      z: right.z * cr - up0.z * sr,
+    };
+    this.up = {
+      x: right.x * sr + up0.x * cr,
+      y: right.y * sr + up0.y * cr,
+      z: right.z * sr + up0.z * cr,
+    };
+    this.heading = heading;
+    this.pitch = pitch;
+  }
+  // Returns {x, y, z(depth), s(px per metre)} or null behind the camera.
+  project(p) {
+    const dx = p.x - this.pos.x, dy = p.y - this.pos.y, dz = p.z - this.pos.z;
+    const cz = dx * this.fwd.x + dy * this.fwd.y + dz * this.fwd.z;
+    if (cz < 4) return null;
+    const cx = dx * this.right.x + dy * this.right.y + dz * this.right.z;
+    const cy = dx * this.up.x + dy * this.up.y + dz * this.up.z;
+    return {
+      x: this.W / 2 + (cx / cz) * this.focal,
+      y: this.H / 2 - (cy / cz) * this.focal,
+      z: cz,
+      s: this.focal / cz,
+    };
+  }
+}
+
+function drawSky(ctx, cam, t, storm) {
+  const { W, H } = cam;
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, storm > 0.6 ? '#0a1226' : '#060d2e');
+  grad.addColorStop(0.45, '#12244d');
+  grad.addColorStop(0.72, '#2b3a66');
+  grad.addColorStop(1, '#3d4a78');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Stars fixed to the sky dome: they slide as the heading turns.
+  const starAlpha = 1 - storm * 0.75;
+  for (let i = 0; i < 260; i++) {
+    const az = hashRand(i * 3 + 1) * Math.PI * 2;
+    let rel = az - cam.heading;
+    while (rel > Math.PI) rel -= Math.PI * 2;
+    while (rel < -Math.PI) rel += Math.PI * 2;
+    if (Math.abs(rel) > 1.15) continue;
+    const elev = 0.06 + Math.pow(hashRand(i * 7 + 2), 1.6) * 0.95;
+    const x = W / 2 + Math.tan(rel) * cam.focal;
+    const y = H / 2 - Math.tan(elev - cam.pitch) * cam.focal;
+    if (y < 0 || y > H * 0.75) continue;
+    const tw = 0.55 + 0.45 * Math.sin(t * (1 + hashRand(i) * 2) + i);
+    ctx.globalAlpha = starAlpha * tw * (0.35 + hashRand(i * 11) * 0.65);
+    ctx.fillStyle = hashRand(i * 13) > 0.8 ? '#ffe9c4' : '#eaf2ff';
+    const r = hashRand(i * 17) > 0.92 ? 2.1 : 1.2;
+    ctx.fillRect(x - r / 2, y - r / 2, r, r);
+  }
+  ctx.globalAlpha = 1;
+
+  // The moon, low over the northern ridges.
+  let moonRel = 0.66 - cam.heading;
+  while (moonRel > Math.PI) moonRel -= Math.PI * 2;
+  while (moonRel < -Math.PI) moonRel += Math.PI * 2;
+  if (Math.abs(moonRel) < 1.2) {
+    const mx = W / 2 + Math.tan(moonRel) * cam.focal;
+    const my = H / 2 - Math.tan(0.34 - cam.pitch) * cam.focal;
+    const glow = ctx.createRadialGradient(mx, my, 4, mx, my, 90);
+    glow.addColorStop(0, 'rgba(240,246,255,0.55)');
+    glow.addColorStop(1, 'rgba(240,246,255,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(mx - 90, my - 90, 180, 180);
+    ctx.beginPath(); ctx.arc(mx, my, 26, 0, Math.PI * 2);
+    ctx.fillStyle = '#f4f7ff'; ctx.fill();
+    ctx.beginPath(); ctx.arc(mx - 8, my - 6, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#d7deee'; ctx.fill();
+    ctx.beginPath(); ctx.arc(mx + 9, my + 8, 4, 0, Math.PI * 2); ctx.fill();
+  }
+
+  drawAurora(ctx, cam, t, storm);
+}
+
+// Three waving aurora curtains: translucent ribbons with ray striations.
+function drawAurora(ctx, cam, t, storm) {
+  const { W, H } = cam;
+  // The aurora is the game's namesake — keep it a visual lead even when the
+  // storm mission dims it a little.
+  const strength = (1 - storm * 0.32);
+  const bands = [
+    { base: 0.29, amp: 0.055, hue: 'rgba(64,255,170,', width: 0.27, speed: 0.11, phase: 0 },
+    { base: 0.38, amp: 0.07, hue: 'rgba(48,230,205,', width: 0.2, speed: 0.07, phase: 2.2 },
+    { base: 0.48, amp: 0.045, hue: 'rgba(160,120,255,', width: 0.15, speed: 0.05, phase: 4.1 },
+  ];
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const b of bands) {
+    const steps = 42;
+    const top = [], bottom = [];
+    for (let i = 0; i <= steps; i++) {
+      const fx = i / steps;
+      const az = cam.heading + (fx - 0.5) * 2.0;
+      const wave = Math.sin(az * 2.6 + t * b.speed * 6 + b.phase) * b.amp
+        + Math.sin(az * 5.7 - t * b.speed * 4 + b.phase) * b.amp * 0.45;
+      const elev = b.base + wave;
+      const x = fx * W;
+      const y = H / 2 - Math.tan(elev - cam.pitch) * cam.focal;
+      top.push([x, y]);
+      bottom.push([x, y + H * b.width * (0.75 + 0.35 * Math.sin(az * 3.4 + t * 0.4 + b.phase))]);
+    }
+    // Curtains glow brightest along their lower edge, like the real thing.
+    const grad = ctx.createLinearGradient(0, H * 0.02, 0, H * 0.58);
+    grad.addColorStop(0, b.hue + (0.34 * strength) + ')');
+    grad.addColorStop(0.55, b.hue + (0.3 * strength) + ')');
+    grad.addColorStop(0.82, b.hue + (0.44 * strength) + ')');
+    grad.addColorStop(1, b.hue + '0)');
+    ctx.beginPath();
+    ctx.moveTo(top[0][0], top[0][1]);
+    for (const p of top) ctx.lineTo(p[0], p[1]);
+    for (let i = steps; i >= 0; i--) ctx.lineTo(bottom[i][0], bottom[i][1]);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+    // Vertical rays shimmering inside the curtain.
+    ctx.globalAlpha = 0.05 * strength;
+    ctx.strokeStyle = b.hue + '1)';
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i <= steps; i += 2) {
+      const shimmer = 0.5 + 0.5 * Math.sin(t * 1.6 + i * 1.7 + b.phase);
+      ctx.globalAlpha = 0.015 + 0.05 * strength * shimmer;
+      ctx.beginPath();
+      ctx.moveTo(top[i][0], top[i][1]);
+      ctx.lineTo(bottom[i][0], bottom[i][1]);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+// Colour of one terrain quad from its height, slope and a hash variation.
+// Height bands blend smoothly into each other (blue-white snow country, so
+// the warm village windows carry the contrast) and the per-quad variation
+// is kept faint — a strong hash reads as a checkerboard, not as snow.
+const TERRAIN_STOPS = [
+  [1.5, WATER],
+  [10, [112, 134, 158]],        // icy shore
+  [42, [82, 116, 140]],         // blue-grey lowland under the pines
+  [95, [132, 160, 190]],        // snowfields
+  [170, [182, 202, 228]],       // high snow
+  [260, [222, 234, 250]],       // peaks
+];
+function terrainColour(h, slope, seed, dist) {
+  let base = TERRAIN_STOPS[TERRAIN_STOPS.length - 1][1];
+  for (let i = 0; i < TERRAIN_STOPS.length - 1; i++) {
+    const [h0, c0] = TERRAIN_STOPS[i];
+    const [h1, c1] = TERRAIN_STOPS[i + 1];
+    if (h <= h1) {
+      const t = clamp((h - h0) / (h1 - h0), 0, 1);
+      base = [lerp(c0[0], c1[0], t), lerp(c0[1], c1[1], t), lerp(c0[2], c1[2], t)];
+      break;
+    }
+  }
+  const vary = 0.97 + hashRand(seed) * 0.06;
+  const shade = clamp(1.04 - slope * 0.2, 0.83, 1.07) * vary;
+  const lit = [base[0] * shade, base[1] * shade, base[2] * shade];
+  const fogT = clamp((dist - 650) / 3800, 0, 0.92);
+  return mixRgb(lit, FOG, fogT);
+}
+
+function drawTerrainGrid(ctx, cam, step, extent) {
+  const cx = Math.round(cam.pos.x / step) * step;
+  const cz = Math.round(cam.pos.z / step) * step;
+  const quads = [];
+  const n = Math.floor(extent / step);
+  // Sample heights once into a lattice, then emit quads far-to-near.
+  const hs = [];
+  for (let j = -n; j <= n + 1; j++) {
+    hs[j + n] = [];
+    for (let i = -n; i <= n + 1; i++) {
+      hs[j + n][i + n] = terrainHeight(cx + i * step, cz + j * step);
+    }
+  }
+  for (let j = -n; j < n; j++) {
+    for (let i = -n; i < n; i++) {
+      const x = cx + i * step, z = cz + j * step;
+      const mx = x + step / 2, mz = z + step / 2;
+      const dist = Math.hypot(mx - cam.pos.x, mz - cam.pos.z);
+      if (dist > extent) continue;
+      // Skip quads entirely behind the camera.
+      const rel = (mx - cam.pos.x) * cam.fwd.x + (mz - cam.pos.z) * cam.fwd.z;
+      if (rel < -step * 2) continue;
+      quads.push({ i, j, x, z, dist });
+    }
+  }
+  quads.sort((a, b) => b.dist - a.dist);
+  for (const q of quads) {
+    const h00 = hs[q.j + n][q.i + n], h10 = hs[q.j + n][q.i + n + 1];
+    const h01 = hs[q.j + n + 1][q.i + n], h11 = hs[q.j + n + 1][q.i + n + 1];
+    const pts = [
+      cam.project({ x: q.x, y: h00, z: q.z }),
+      cam.project({ x: q.x + step, y: h10, z: q.z }),
+      cam.project({ x: q.x + step, y: h11, z: q.z + step }),
+      cam.project({ x: q.x, y: h01, z: q.z + step }),
+    ];
+    if (pts.some((p) => !p)) continue;
+    const hAvg = (h00 + h10 + h01 + h11) / 4;
+    const slope = (Math.abs(h10 - h00) + Math.abs(h01 - h00)) / step;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let k = 1; k < 4; k++) ctx.lineTo(pts[k].x, pts[k].y);
+    ctx.closePath();
+    ctx.fillStyle = terrainColour(hAvg, slope, (q.x / step) * 31 + (q.z / step) * 57, q.dist);
+    ctx.fill();
+  }
+}
+
+// --- world objects, collected then drawn far-to-near ---
+
+function collectHouses(cam, out) {
+  for (const v of VILLAGES) {
+    if (Math.hypot(v.x - cam.pos.x, v.z - cam.pos.z) > 2600) continue;
+    for (const house of housesOf(v)) {
+      const dist = Math.hypot(house.x - cam.pos.x, house.z - cam.pos.z);
+      if (dist > 2400) continue;
+      out.push({ dist, draw: (ctx) => drawHouse(ctx, cam, house, v.hue) });
+    }
+  }
+}
+
+function drawHouse(ctx, cam, house, hue) {
+  const c = Math.cos(house.rot), s = Math.sin(house.rot);
+  const corner = (lx, ly, lz) => ({
+    x: house.x + lx * c - lz * s, y: house.y + ly, z: house.z + lx * s + lz * c,
+  });
+  const w = house.w / 2, d = house.w * 0.38, h = house.h;
+  const base = [corner(-w, 0, -d), corner(w, 0, -d), corner(w, 0, d), corner(-w, 0, d)];
+  const eave = base.map((p) => ({ ...p, y: p.y + h }));
+  const ridgeL = corner(-w, h + house.w * 0.3, 0);
+  const ridgeR = corner(w, h + house.w * 0.3, 0);
+  const faces = [
+    { pts: [base[0], base[1], eave[1], eave[0]], col: `hsl(${hue},32%,26%)` },
+    { pts: [base[1], base[2], eave[2], eave[1]], col: `hsl(${hue},30%,20%)` },
+    { pts: [base[2], base[3], eave[3], eave[2]], col: `hsl(${hue},32%,23%)` },
+    { pts: [base[3], base[0], eave[0], eave[3]], col: `hsl(${hue},30%,18%)` },
+    { pts: [eave[0], eave[1], ridgeR, ridgeL], col: '#dfe8f4' },   // snowy roof
+    { pts: [eave[2], eave[3], ridgeL, ridgeR], col: '#c3d2e6' },
+  ];
+  const projected = faces.map((f) => ({
+    col: f.col,
+    pts: f.pts.map((p) => cam.project(p)),
+    z: Math.max(...f.pts.map((p) => Math.hypot(p.x - cam.pos.x, p.z - cam.pos.z))),
+  })).filter((f) => f.pts.every(Boolean));
+  projected.sort((a, b) => b.z - a.z);
+  for (const f of projected) {
+    ctx.beginPath();
+    ctx.moveTo(f.pts[0].x, f.pts[0].y);
+    for (let i = 1; i < f.pts.length; i++) ctx.lineTo(f.pts[i].x, f.pts[i].y);
+    ctx.closePath();
+    ctx.fillStyle = f.col;
+    ctx.fill();
+  }
+  // Warm windows: two glowing dots on the cabin.
+  const win = cam.project({ x: house.x, y: house.y + h * 0.55, z: house.z });
+  if (win && win.z < 1500) {
+    const r = Math.max(1.6, win.s * 1.5);
+    ctx.globalAlpha = house.lit;
+    ctx.fillStyle = '#ffca6a';
+    ctx.beginPath(); ctx.arc(win.x - r * 1.6, win.y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(win.x + r * 1.6, win.y, r, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.25 * house.lit;
+    ctx.beginPath(); ctx.arc(win.x, win.y, r * 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+function collectTrees(cam, out) {
+  const cell = 90;
+  const ccx = Math.floor(cam.pos.x / cell), ccz = Math.floor(cam.pos.z / cell);
+  const R = 15;
+  for (let j = -R; j <= R; j++) {
+    for (let i = -R; i <= R; i++) {
+      const tree = treeInCell(ccx + i, ccz + j);
+      if (!tree) continue;
+      const dist = Math.hypot(tree.x - cam.pos.x, tree.z - cam.pos.z);
+      if (dist > 1500 || dist < 25) continue;
+      out.push({ dist, draw: (ctx) => drawTree(ctx, cam, tree) });
+    }
+  }
+}
+
+function drawTree(ctx, cam, tree) {
+  const base = cam.project(tree);
+  const top = cam.project({ x: tree.x, y: tree.y + 17 * tree.s, z: tree.z });
+  if (!base || !top) return;
+  const w = Math.max(1.5, base.s * 5.5 * tree.s);
+  const fogT = clamp((base.z - 700) / 1400, 0, 0.8);
+  ctx.fillStyle = mixRgb([18, 46, 44], FOG, fogT);
+  for (let tier = 0; tier < 3; tier++) {
+    const ty = lerp(base.y, top.y, tier / 3);
+    const tw = w * (1 - tier * 0.26);
+    ctx.beginPath();
+    ctx.moveTo(base.x - tw, ty);
+    ctx.lineTo(base.x + tw, ty);
+    ctx.lineTo(base.x, lerp(base.y, top.y, (tier + 1.25) / 3));
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Snow cap.
+  ctx.fillStyle = mixRgb([210, 224, 242], FOG, fogT);
+  ctx.beginPath();
+  ctx.moveTo(base.x - w * 0.34, lerp(base.y, top.y, 0.78));
+  ctx.lineTo(base.x + w * 0.34, lerp(base.y, top.y, 0.78));
+  ctx.lineTo(base.x, top.y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function collectRunways(cam, out, t) {
+  for (const r of RUNWAYS) {
+    const dist = Math.hypot(r.x - cam.pos.x, r.z - cam.pos.z);
+    if (dist > 4200) continue;
+    out.push({ dist: dist + 40, draw: (ctx) => drawRunway(ctx, cam, r, t) });
+  }
+}
+
+function drawRunway(ctx, cam, r, t) {
+  const sin = Math.sin(r.heading), cos = Math.cos(r.heading);
+  const pt = (along, across, y) => ({
+    x: r.x + sin * along + cos * across,
+    y: (y ?? r.y) + 0.6,
+    z: r.z - cos * along + sin * across,
+  });
+  const L = r.length / 2, Wd = r.width / 2;
+  const quad = (pts, fill) => {
+    const p = pts.map((q) => cam.project(q));
+    if (p.some((q) => !q)) return;
+    ctx.beginPath();
+    ctx.moveTo(p[0].x, p[0].y);
+    for (let i = 1; i < p.length; i++) ctx.lineTo(p[i].x, p[i].y);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  };
+  // Ploughed ice strip, darker than the snow around it.
+  quad([pt(-L, -Wd), pt(L, -Wd), pt(L, Wd), pt(-L, Wd)], '#5a6d8c');
+  quad([pt(-L, -Wd * 0.82), pt(L, -Wd * 0.82), pt(L, Wd * 0.82), pt(-L, Wd * 0.82)], '#7286a6');
+  // Centreline dashes and threshold bars.
+  for (let a = -L + 30; a < L - 20; a += 55) {
+    quad([pt(a, -1.6), pt(a + 26, -1.6), pt(a + 26, 1.6), pt(a, 1.6)], '#f2f6ff');
+  }
+  for (const end of [-L + 12, L - 12]) {
+    for (let k = -2; k <= 2; k++) {
+      quad([pt(end - 9, k * 8 - 2.4), pt(end + 9, k * 8 - 2.4), pt(end + 9, k * 8 + 2.4), pt(end - 9, k * 8 + 2.4)], '#ffe9b0');
+    }
+  }
+  // Edge lanterns, amber, with a green pair at each threshold.
+  for (let a = -L; a <= L; a += 62) {
+    for (const side of [-Wd - 4, Wd + 4]) {
+      const p = cam.project(pt(a, side, r.y + 2.5));
+      if (!p) continue;
+      const rad = clamp(p.s * 1.7, 1.4, 7);
+      ctx.globalAlpha = 0.32;
+      ctx.fillStyle = '#ffb84a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, rad * 2.6, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#ffd98a';
+      ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  const pulse = 0.6 + 0.4 * Math.sin(t * 3);
+  for (const end of [-L, L]) {
+    for (const side of [-Wd, Wd]) {
+      const p = cam.project(pt(end, side, r.y + 3));
+      if (!p) continue;
+      ctx.globalAlpha = pulse;
+      ctx.fillStyle = '#3dff8e';
+      ctx.beginPath(); ctx.arc(p.x, p.y, clamp(p.s * 2.2, 2, 9), 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+// The current objective, drawn big and glowing so it reads at a glance:
+// a ring to thread, a lantern circle to drop on, or a beacon over the strip.
+function drawObjective(ctx, cam, objective, t) {
+  if (!objective) return;
+  if (objective.type === 'ring') {
+    const centre = cam.project(objective);
+    if (!centre) return;
+    const rPx = objective.r * centre.s;
+    // Ring faces the pilot's route: draw it as a circle in screen space with
+    // a soft glow, inner guide ring and four lantern studs.
+    const glow = ctx.createRadialGradient(centre.x, centre.y, rPx * 0.7, centre.x, centre.y, rPx * 1.5);
+    glow.addColorStop(0, 'rgba(64,255,190,0)');
+    glow.addColorStop(0.72, 'rgba(64,255,190,0.20)');
+    glow.addColorStop(1, 'rgba(64,255,190,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(centre.x, centre.y, rPx * 1.5, 0, Math.PI * 2); ctx.fill();
+    ctx.lineWidth = Math.max(3, rPx * 0.09);
+    ctx.strokeStyle = '#3dffc0';
+    ctx.beginPath(); ctx.arc(centre.x, centre.y, rPx, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, rPx * 0.035);
+    ctx.strokeStyle = 'rgba(220,255,240,0.85)';
+    ctx.beginPath(); ctx.arc(centre.x, centre.y, rPx * 0.86, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      const a = t * 0.9 + (i * Math.PI) / 2;
+      ctx.fillStyle = '#ffe9b0';
+      ctx.beginPath();
+      ctx.arc(centre.x + Math.cos(a) * rPx, centre.y + Math.sin(a) * rPx, Math.max(2.5, rPx * 0.07), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Light pillar so the ring is findable from far off.
+    const foot = cam.project({ x: objective.x, y: terrainHeight(objective.x, objective.z), z: objective.z });
+    if (foot) {
+      ctx.globalAlpha = 0.16 + 0.07 * Math.sin(t * 2.4);
+      ctx.strokeStyle = '#3dffc0';
+      ctx.lineWidth = Math.max(2, rPx * 0.16);
+      ctx.beginPath(); ctx.moveTo(foot.x, foot.y); ctx.lineTo(centre.x, centre.y); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  } else {
+    // Drop circle / landing beacon: a glowing ring on the ground with a pillar.
+    const y = objective.type === 'drop' ? objective.y + 1 : objective.y + 1;
+    const pts = [];
+    for (let i = 0; i <= 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const rr = objective.r * (objective.type === 'land' ? 0.34 : 0.62);
+      const p = cam.project({
+        x: objective.x + Math.cos(a) * rr,
+        y, z: objective.z + Math.sin(a) * rr,
+      });
+      if (p) pts.push(p);
+    }
+    if (pts.length > 4) {
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = objective.type === 'drop' ? '#ffb84a' : '#3dff8e';
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (const p of pts) ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    }
+    const top = cam.project({ x: objective.x, y: y + 190, z: objective.z });
+    const foot = cam.project({ x: objective.x, y, z: objective.z });
+    if (top && foot) {
+      const grad = ctx.createLinearGradient(foot.x, foot.y, top.x, top.y);
+      const col = objective.type === 'drop' ? '255,184,74' : '61,255,142';
+      grad.addColorStop(0, `rgba(${col},0.26)`);
+      grad.addColorStop(1, `rgba(${col},0)`);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = clamp(foot.s * 4.5, 2, 13);
+      ctx.beginPath(); ctx.moveTo(foot.x, foot.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+    }
+  }
+}
+
+function drawParcels(ctx, cam, parcels) {
+  for (const p of parcels) {
+    const s = cam.project(p);
+    if (!s) continue;
+    const w = clamp(s.s * 5.2, 3, 42);
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(Math.sin(p.spin) * 0.5);
+    ctx.fillStyle = '#c98d4e';
+    ctx.fillRect(-w / 2, -w / 2, w, w);
+    ctx.strokeStyle = '#7a4a26';
+    ctx.lineWidth = Math.max(1, w * 0.12);
+    ctx.beginPath();
+    ctx.moveTo(-w / 2, 0); ctx.lineTo(w / 2, 0);
+    ctx.moveTo(0, -w / 2); ctx.lineTo(0, w / 2);
+    ctx.stroke();
+    // Little red parachute canopy above the parcel.
+    ctx.fillStyle = '#d84a4a';
+    ctx.beginPath();
+    ctx.arc(0, -w * 0.85, w * 0.85, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// Snowfall streaks, denser in the storm mission.
+function drawSnow(ctx, cam, t, storm) {
+  const count = Math.round(26 + storm * 150);
+  ctx.strokeStyle = 'rgba(240,248,255,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const speed = 130 + hashRand(i * 3) * 190 + storm * 260;
+    const x = ((hashRand(i * 7) * cam.W + t * (30 + storm * 190) * (0.5 + hashRand(i))) % (cam.W + 60)) - 30;
+    const y = ((hashRand(i * 11) * cam.H + t * speed) % (cam.H + 40)) - 20;
+    const len = 4 + storm * 9 + hashRand(i * 13) * 5;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - len * (0.25 + storm * 0.8), y + len);
+  }
+  ctx.stroke();
+}
+
+// Full frame: sky, terrain, objects, objective, plane or cockpit, snow.
+// view is 'chase' or 'cockpit'; s is the sortie state from flight.js.
+export function renderScene(ctx, W, H, s, view, t) {
+  const cam = new Camera(W, H);
+  const storm = s.mission.storm;
+  if (view === 'cockpit') {
+    cam.place(
+      { x: s.pos.x, y: s.pos.y + 2.2, z: s.pos.z },
+      s.heading, s.pitch * 0.92, s.roll * 0.85,
+    );
+  } else {
+    const back = s.camBack ?? 30, up = s.camUp ?? 9;
+    const cp = Math.cos(s.pitch * 0.65);
+    cam.place(
+      {
+        x: s.pos.x - Math.sin(s.heading) * cp * back,
+        y: s.pos.y - Math.sin(s.pitch * 0.65) * back + up,
+        z: s.pos.z + Math.cos(s.heading) * cp * back,
+      },
+      s.heading, s.pitch * 0.62 - 0.045, s.roll * 0.5,
+    );
+  }
+
+  drawSky(ctx, cam, t, storm);
+  drawTerrainGrid(ctx, cam, 260, 5600);   // far ridges
+  drawTerrainGrid(ctx, cam, 68, 2100);    // detailed near ground
+
+  const objects = [];
+  collectRunways(cam, objects, t);
+  collectHouses(cam, objects);
+  collectTrees(cam, objects);
+  objects.sort((a, b) => b.dist - a.dist);
+  for (const o of objects) o.draw(ctx);
+
+  const objective = s.mission.objectives[s.objective];
+  drawObjective(ctx, cam, objective, t);
+  drawParcels(ctx, cam, s.parcels);
+
+  if (view === 'cockpit') {
+    drawCockpit(ctx, W, H, s, t);
+  } else {
+    const planeAt = cam.project(s.pos);
+    if (planeAt) {
+      const scale = clamp(planeAt.s * 1.3, H * 0.034, H * 0.108);
+      drawMailPlane(ctx, planeAt.x, planeAt.y, scale, s.roll, s.pitch, t, s.throttle);
+    }
+  }
+  drawSnow(ctx, cam, t, storm);
+  return cam;
+}
