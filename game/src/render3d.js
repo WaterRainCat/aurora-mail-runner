@@ -692,6 +692,85 @@ function drawStamps(ctx, cam, s, t) {
   }
 }
 
+// Slipstream gates still waiting: a gold double chevron hoop, visibly
+// different from the mint mail rings — chevrons point the way the wind
+// shoves, and the whole gate breathes so it reads as moving air.
+function drawGates(ctx, cam, s, t) {
+  for (const g of s.gates || []) {
+    if (g.got) continue;
+    const c = cam.project(g);
+    if (!c || c.z > 3400) continue;
+    const R = clamp(30 * c.s, 6, 190);
+    const pulse = 0.78 + 0.22 * Math.sin(t * 3.4 + g.z * 0.01);
+    const glow = ctx.createRadialGradient(c.x, c.y, R * 0.4, c.x, c.y, R * 1.7);
+    glow.addColorStop(0, 'rgba(255,196,64,0)');
+    glow.addColorStop(0.75, `rgba(255,196,64,${0.22 * pulse})`);
+    glow.addColorStop(1, 'rgba(255,196,64,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(c.x, c.y, R * 1.7, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = '#ffc440';
+    ctx.lineWidth = Math.max(3, R * 0.1);
+    ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,240,200,0.9)';
+    ctx.lineWidth = Math.max(1.6, R * 0.045);
+    ctx.beginPath(); ctx.arc(c.x, c.y, R * 0.8, 0, Math.PI * 2); ctx.stroke();
+    // Three chevrons stacked inside, nudging upward as the wind streams.
+    ctx.strokeStyle = '#ffe9a8';
+    ctx.lineWidth = Math.max(2.2, R * 0.09);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i++) {
+      const drift = ((t * 0.9 + i / 3) % 1 - 0.5) * R * 0.5;
+      const cy = c.y + (i - 1) * R * 0.42 - drift;
+      const cw = R * 0.42, ch = R * 0.3;
+      ctx.globalAlpha = pulse * (0.55 + 0.45 * Math.cos(drift / R * Math.PI));
+      ctx.beginPath();
+      ctx.moveTo(c.x - cw, cy + ch / 2);
+      ctx.lineTo(c.x, cy - ch / 2);
+      ctx.lineTo(c.x + cw, cy + ch / 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.lineCap = 'butt';
+    // Faint pillar, gold like the stamp pillars but taller, so the racing
+    // line can be picked out from down the fjord.
+    const foot = cam.project({ x: g.x, y: terrainHeight(g.x, g.z), z: g.z });
+    if (foot && c.z > 500) {
+      ctx.globalAlpha = 0.12;
+      ctx.strokeStyle = '#ffc440';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(foot.x, foot.y); ctx.lineTo(c.x, c.y); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
+// Speed streaks at the frame edges when she is truly moving — a dive or a
+// slipstream boost should feel faster than cruise, not just read faster.
+function drawSpeedStreaks(ctx, W, H, s, t) {
+  const heat = clamp((s.speed - 70) / 38, 0, 1) + (s.boost > 0 ? 0.35 : 0);
+  if (heat <= 0.03) return;
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 26; i++) {
+    const a = hashRand(i * 41 + 7) * Math.PI * 2;
+    const phase = (t * (0.9 + hashRand(i * 13) * 0.7) + hashRand(i * 29)) % 1;
+    const r0 = (0.34 + phase * 0.62) * Math.max(W, H) * 0.52;
+    const len = (26 + phase * 90) * heat;
+    const cx = W / 2 + Math.cos(a) * r0;
+    const cy = H / 2 + Math.sin(a) * r0 * 0.72;
+    ctx.globalAlpha = heat * 0.4 * Math.sin(phase * Math.PI);
+    ctx.strokeStyle = s.boost > 0 ? '#ffe9a8' : '#eaf6ff';
+    ctx.lineWidth = 1.6 + phase * 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(a) * len, cy + Math.sin(a) * len * 0.72);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 // Where a parcel dropped *now* would land: the same physics flight.js will
 // apply, drawn as a dotted arc ending in a target cross — green inside the
 // lantern circle, amber outside. Turns the drop from guesswork into flying.
@@ -864,6 +943,8 @@ export function spawnBurst(kind, pos, now, age) {
     ring:    { n: 42, col: ['#3dffc0', '#ffe9b0', '#b8fff0'], speed: 26, life: 1.1, grav: -6, size: 2.6 },
     perfect: { n: 80, col: ['#ffd65a', '#3dffc0', '#ffffff'], speed: 38, life: 1.5, grav: -4, size: 3.2 },
     stamp:   { n: 46, col: ['#ffd65a', '#fff3c4', '#ffb84a'], speed: 22, life: 1.2, grav: -3, size: 3 },
+    gate:    { n: 64, col: ['#ffc440', '#ffe9a8', '#3dffc0'], speed: 34, life: 1.2, grav: -2, size: 3.2 },
+    skim:    { n: 54, col: ['#ffffff', '#eaf4ff', '#bfe0ff'], speed: 17, life: 1.1, grav: -12, size: 3.4 },
     parcel:  { n: 36, col: ['#ffffff', '#dfeaff', '#ffd98a'], speed: 13, life: 1.3, grav: -9, size: 3.4 },
     snow:    { n: 60, col: ['#ffffff', '#eaf4ff'], speed: 20, life: 1.4, grav: -11, size: 3.6 },
     scrape:  { n: 40, col: ['#ff9a5a', '#ffd65a', '#ff6a5a'], speed: 24, life: 0.8, grav: -14, size: 2.6 },
@@ -992,6 +1073,11 @@ function drawSnow(ctx, cam, t, storm) {
 // view is 'chase' or 'cockpit'; s is the sortie state from flight.js.
 export function renderScene(ctx, W, H, s, view, t) {
   const cam = new Camera(W, H);
+  // The lens opens up as she speeds up: a dive or a slipstream boost
+  // widens the field of view instead of only moving the needle. Screen
+  // offset scales with focal length, so a wider view means a *shorter*
+  // focal — divide, don't multiply.
+  cam.focal /= 1 + clamp((s.speed - 62) / 46, 0, 1) * 0.15 + (s.boost > 0 ? 0.05 : 0);
   const storm = s.mission.storm;
   DAWN = s.mission.dawn || 0;
   FOG = mixArr(FOG_NIGHT, FOG_DAWN, DAWN);
@@ -1030,6 +1116,7 @@ export function renderScene(ctx, W, H, s, view, t) {
   drawObjective(ctx, cam, s.mission.objectives[s.objective + 1], t, 0.3);
   const objective = s.mission.objectives[s.objective];
   drawObjective(ctx, cam, objective, t);
+  drawGates(ctx, cam, s, t);
   drawStamps(ctx, cam, s, t);
   drawGlideGates(ctx, cam, s, t);
   drawDropPredictor(ctx, cam, s);
@@ -1047,5 +1134,6 @@ export function renderScene(ctx, W, H, s, view, t) {
     }
   }
   drawSnow(ctx, cam, t, storm);
+  drawSpeedStreaks(ctx, W, H, s, t);
   return cam;
 }

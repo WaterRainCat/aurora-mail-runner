@@ -1,9 +1,9 @@
 # Aurora Mail Runner — design note
 
 A polar-post flight game: one cream-and-crimson mail plane on skis, a fjord
-of snow ridges and lit villages under the aurora, and four sorties that mix
-ring-threading, parcel drops and ice-strip landings — the last at dawn,
-with the sun rising over the ridge and the aurora fading.
+of snow ridges and lit villages under the aurora, and five sorties that mix
+ring-threading, parcel drops and ice-strip landings — the fourth at dawn,
+the finale a grand tour back south under a crown of aurora.
 
 ## Why this shape
 
@@ -14,13 +14,17 @@ with the sun rising over the ridge and the aurora fading.
   what turns her, slow flight stalls, parcels keep your speed and drift with
   the wind, and a landing is judged on speed, sink and alignment. Hull
   damage makes rough arrivals cost something without ending every mistake.
-- **Four different sorties.** Calm ring run → crosswind parcel drops →
+- **Five different sorties.** Calm ring run → crosswind parcel drops →
   gusting storm rings on a short tank → a dawn express mixing low canyon
-  rings with three village drops, each ending on a lantern-lit strip.
+  rings with three village drops → a southbound grand tour of four drops
+  from Pine Hollow to Skarvik, each ending on a lantern-lit strip.
 - **Reasons to fly the line.** Dead-centre passes pay PERFECT, chaining
-  objectives inside the combo clock multiplies the take, and golden star
-  stamps off the direct route pay points and refresh the clock — so the
-  fast line, the precise line and the greedy line are different flights.
+  objectives inside the combo clock multiplies the take, golden star
+  stamps off the direct route pay points and refresh the clock, gold
+  slipstream gates on the racing line pay points and free boost speed,
+  and holding her fast and low banks snow skims — so the fast line, the
+  precise line and the greedy line are different flights. Six pilot-log
+  badges keep the feats between visits.
 - **Guidance, not guesswork.** A dotted arc predicts where a parcel dropped
   now would land; glidepath gates plus a high/low/on-profile readout fix
   the classic "over the threshold at 200 m" arrival; the next objective is

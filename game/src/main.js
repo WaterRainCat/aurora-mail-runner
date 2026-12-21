@@ -43,6 +43,36 @@ function saveBest(missionId, score) {
   return true;
 }
 
+// Pilot log badges: one-off feats kept between visits, shown on the title
+// screen and announced on the debrief the sortie they are earned.
+const BADGE_KEY = 'aurora-mail-runner-badges';
+const BADGES = [
+  { id: 'perfect', name: 'Dead Centre', test: (s) => s.perfects >= 1 },
+  { id: 'combo5', name: 'Combo ×5', test: (s) => s.maxCombo >= 5 },
+  { id: 'stamps', name: 'Full Stamp Set', test: (s) => s.success && s.stamps.length > 0 && s.stampsGot === s.stamps.length },
+  { id: 'gates', name: 'Slipstream Rider', test: (s) => s.gates.length > 0 && s.gatesGot === s.gates.length },
+  { id: 'skims', name: 'Snow Skimmer', test: (s) => s.skims >= 3 },
+  { id: 'crown', name: 'Aurora Crown', test: (s) => s.success && s.mission.id === 'aurora-crown' },
+];
+let earnedBadges = new Set();
+try {
+  const parsed = JSON.parse(localStorage.getItem(BADGE_KEY) || '[]');
+  if (Array.isArray(parsed)) earnedBadges = new Set(parsed.filter((x) => typeof x === 'string'));
+} catch { earnedBadges = new Set(); }
+let debriefBadges = [];
+function awardBadges(s) {
+  debriefBadges = [];
+  for (const b of BADGES) {
+    if (!earnedBadges.has(b.id) && b.test(s)) {
+      earnedBadges.add(b.id);
+      debriefBadges.push(b.name);
+    }
+  }
+  if (debriefBadges.length) {
+    try { localStorage.setItem(BADGE_KEY, JSON.stringify([...earnedBadges])); } catch { /* private mode */ }
+  }
+}
+
 let state = 'title';            // title | flying | paused | help | debrief
 let helpReturn = 'title';
 let view = 'chase';             // chase | cockpit
@@ -64,6 +94,7 @@ function startMission(index) {
 
 function finishToDebrief() {
   debriefIsBest = sortie.success && saveBest(sortie.mission.id, sortie.score);
+  awardBadges(sortie);
   toasts = []; // the crash/touchdown toast must not ghost through the panel
   state = 'debrief';
   if (sortie.success) sound.fanfare();
@@ -149,6 +180,8 @@ function pumpEvents() {
       if (e.text.startsWith('Touchdown')) sound.touchdown();
     }
     else if (e.kind === 'stamp') { sound.stampChime(); spawnBurst('stamp', e.pos, clock); }
+    else if (e.kind === 'gate') { sound.gateChime(); spawnBurst('gate', e.pos, clock); }
+    else if (e.kind === 'skim') { sound.skimSound(); spawnBurst('skim', e.pos, clock); }
     else if (e.kind === 'drop') sound.parcelThud();
     else if (e.kind === 'warn') sound.warning();
     else if (e.kind === 'bad') { sound.scrape(); spawnBurst('scrape', e.pos, clock); }
@@ -169,7 +202,7 @@ function poseForShot(n) {
     // the water below, PERFECT sparks from the ring just threaded still
     // trailing her. Points are the real award maths: dead-centre base
     // 1100 + combo-3 bonus 396 + PERFECT 250 = 1746.
-    { mission: 0, objective: 3, pos: [40, 235, -520], heading: -0.63, pitch: 0.1, roll: 0.14, speed: 58, score: 4380, time: 52, fuel: 83, throttle: 0.72, combo: 3, stampsGot: 2, parcelsLeft: 2, toast: 'Dead centre through the ring — PERFECT · COMBO ×3', points: 1746, burst: 'perfect', burstAt: [25, 238, -545] },
+    { mission: 0, objective: 3, pos: [40, 235, -520], heading: -0.63, pitch: 0.1, roll: 0.14, speed: 58, score: 4380, time: 52, fuel: 83, throttle: 0.72, combo: 3, stampsGot: 2, gatesGot: 2, parcelsLeft: 2, toast: 'Dead centre through the ring — PERFECT · COMBO ×3', points: 1746, burst: 'perfect', burstAt: [25, 238, -545] },
     // Northbound over Nordlys at first light: dotted arc ending in a
     // green cross inside the lantern circle, aurora fading over the
     // fjord beyond. Two drops done, this one to come, two spare.
@@ -177,10 +210,11 @@ function poseForShot(n) {
     // Final approach to Nordlys through the last glidepath gate, strip
     // and approach lights large ahead, tank honestly part-spent at 2:12.
     { mission: 0, objective: 5, pos: [-565, 72, -1085], heading: 0.05, pitch: -0.07, roll: -0.05, speed: 41, score: 4710, time: 132, fuel: 60, throttle: 0.44, combo: 5, stampsGot: 4, parcelsLeft: 2, toast: 'Final approach — through the glidepath gates', points: 0 },
-    // Dawn Express: climbing north along the channel bend toward the
-    // last ring, first-light sky and aurora above, fjord water below.
-    // All three drops done, two spare parcels still in the hold.
-    { mission: 3, objective: 6, pos: [-250, 280, -1150], heading: -0.18, pitch: 0.14, roll: -0.08, speed: 61, score: 4300, time: 78, fuel: 60, throttle: 0.7, combo: 4, stampsGot: 4, parcelsLeft: 2, toast: 'Dawn Express — sunrise gilding the fjord', points: 0 },
+    // Aurora Crown finale, southbound: lining up on the second gold
+    // slipstream gate with Lumen Bay's lanterns beyond it, twilight
+    // aurora overhead. Two drops done (Pine Hollow, Ember Cove),
+    // three parcels still aboard for the villages ahead.
+    { mission: 4, objective: 5, pos: [328, 296, -1062], heading: 2.45, pitch: -0.03, roll: 0.14, speed: 66, score: 4970, time: 112, fuel: 66, throttle: 0.72, combo: 4, stampsGot: 3, gatesGot: 1, parcelsLeft: 3, toast: 'Aurora Crown — thread the gold gate for boost', points: 0 },
   ];
   const p = poses[n];
   if (!p) return false;
@@ -210,6 +244,10 @@ function poseForShot(n) {
   sortie.maxCombo = p.combo || 0;
   sortie.stampsGot = p.stampsGot || 0;
   sortie.stamps.forEach((st, i) => { st.got = i < (p.stampsGot || 0); });
+  sortie.gatesGot = p.gatesGot || 0;
+  sortie.gates.forEach((g, i) => { g.got = i < (p.gatesGot || 0); });
+  sortie.boost = p.boost || 0;
+  sortie.skims = p.skims || 0;
   view = p.cockpit ? 'cockpit' : 'chase';
   state = 'flying';
   clock = 14.35;
@@ -232,7 +270,8 @@ function frame(now) {
   if (state === 'title') {
     const backdrop = backdropSortie(clock);
     renderScene(ctx, W, H, backdrop, 'chase', clock);
-    drawTitle(ctx, W, H, best, clock);
+    drawTitle(ctx, W, H, best, clock,
+      { earned: earnedBadges.size, total: BADGES.length });
     sound.updateFlight(0, 0, false);
   } else if (state === 'help') {
     const under = helpReturn === 'title' ? backdropSortie(clock) : sortie;
@@ -256,7 +295,7 @@ function frame(now) {
       drawToasts(ctx, W, toasts, clock);
     }
     if (state === 'paused') drawPause(ctx, W, H);
-    if (state === 'debrief') drawDebrief(ctx, W, H, sortie, debriefIsBest);
+    if (state === 'debrief') drawDebrief(ctx, W, H, sortie, debriefIsBest, debriefBadges);
     sound.updateFlight(sortie.throttle, sortie.speed, state === 'flying');
   }
   requestAnimationFrame(frame);

@@ -121,6 +121,10 @@ function ring(x, y, z, r) { return { type: 'ring', x, y, z, r }; }
 // A golden star stamp floating off the direct line: optional, worth points,
 // and it keeps the combo clock alive if you detour for it.
 function stamp(x, y, z) { return { x, y, z }; }
+// A slipstream gate on the racing line between objectives: thread the gold
+// chevrons and the aurora wind shoves her faster for a few seconds — speed
+// you can spend on the combo clock, if you dare fly the line to take it.
+function gate(x, y, z) { return { x, y, z }; }
 function drop(villageName) {
   const v = VILLAGES.find((s) => s.name === villageName);
   return { type: 'drop', x: v.x, y: v.pad, z: v.z, r: 95, label: villageName };
@@ -130,7 +134,7 @@ function land(runwayName) {
   return { type: 'land', x: r.x, y: r.y, z: r.z, r: r.length / 2, label: runwayName, runway: r };
 }
 
-// Three sorties of rising difficulty. wind is a steady crosswind (m/s, +east),
+// Five sorties of rising difficulty. wind is a steady crosswind (m/s, +east),
 // gust adds turbulence; fuel is in percent at take-off.
 export const MISSIONS = [
   {
@@ -141,6 +145,7 @@ export const MISSIONS = [
     fuel: 100, wind: 0, gust: 0, storm: 0, dawn: 0, par: 150,
     stamps: [stamp(210, 265, 820), stamp(-430, 300, 140), stamp(90, 275, -500),
              stamp(-360, 320, -1080), stamp(-300, 250, -1560)],
+    gates: [gate(0, 255, 760), gate(-40, 285, -480), gate(-380, 270, -1100)],
     objectives: [
       ring(60, 240, 1150, 46),
       ring(-260, 285, 480, 44),
@@ -156,8 +161,12 @@ export const MISSIONS = [
     brief: 'Drop a parcel on each lit village circle (SPACE), mind the crosswind, and land back home.',
     start: { x: 0, y: 300, z: 2150, heading: 0, speed: 55 },
     fuel: 88, wind: 6, gust: 0.35, storm: 0.25, dawn: 0.12, par: 210,
-    stamps: [stamp(-380, 290, 900), stamp(430, 300, -300), stamp(620, 260, -1250),
+    stamps: [stamp(-380, 290, 900), stamp(430, 300, -300), stamp(620, 400, -1250),
              stamp(-240, 320, -700), stamp(160, 270, 700)],
+    // The Ember Cove gates ride high: the straight line from Lumen Bay
+    // crosses a 395 m ridge, and the return leg tops 331 m, so a gate at
+    // cruising height would guide her straight into the mountainside.
+    gates: [gate(-350, 285, 150), gate(500, 430, -950), gate(420, 395, -1600)],
     objectives: [
       drop('Skarvik'),
       ring(240, 270, -60, 40),
@@ -175,6 +184,7 @@ export const MISSIONS = [
     fuel: 64, wind: -9, gust: 1, storm: 1, dawn: 0, par: 200,
     stamps: [stamp(60, 340, 960), stamp(-180, 330, 320), stamp(120, 350, -260),
              stamp(-260, 340, -1420), stamp(-120, 300, -1880)],
+    gates: [gate(-80, 330, 950), gate(-120, 335, -850), gate(-140, 300, -1900)],
     objectives: [
       ring(-140, 300, 1300, 34),
       ring(360, 360, 640, 32),
@@ -189,11 +199,12 @@ export const MISSIONS = [
   {
     id: 'dawn-express',
     title: '4 · Dawn Express',
-    brief: 'First light over the fjord: low canyon rings, three village drops in a freshening breeze, home before the sun clears the ridge.',
+    brief: 'First light: low canyon rings, three village drops in a freshening breeze, down at Nordlys by sunrise.',
     start: { x: 0, y: 320, z: 2300, heading: 0, speed: 60 },
     fuel: 86, wind: 4, gust: 0.5, storm: 0.08, dawn: 1, par: 285,
     stamps: [stamp(-220, 300, 1750), stamp(300, 280, 760), stamp(-520, 260, -60),
              stamp(420, 320, -760), stamp(-60, 300, -1380), stamp(-760, 280, -1720)],
+    gates: [gate(-40, 285, 700), gate(40, 270, -560), gate(-80, 275, -1450)],
     objectives: [
       ring(120, 290, 1420, 42),
       drop('Skarvik'),
@@ -203,6 +214,38 @@ export const MISSIONS = [
       drop('Nordlys'),
       ring(-320, 245, -1740, 32),
       land('Nordlys strip'),
+    ],
+  },
+  {
+    // The finale flies the fjord the other way: southbound from beyond
+    // Nordlys at aurora peak, every shore village on the route — Pine
+    // Hollow included at last — and home to the Home Field strip.
+    id: 'aurora-crown',
+    title: '5 · Aurora Crown',
+    brief: 'Grand tour south under the aurora crown: four drops, Pine Hollow to Skarvik, rings between, then home.',
+    start: { x: -650, y: 330, z: -2700, heading: Math.PI, speed: 60 },
+    fuel: 96, wind: -5, gust: 0.55, storm: 0.18, dawn: 0.35, par: 300,
+    stamps: [stamp(-980, 315, -2520), stamp(-80, 400, -2050), stamp(680, 432, -1620),
+             stamp(-260, 300, -760), stamp(360, 275, 300), stamp(-420, 285, 1180)],
+    // The Ember Cove crossing is flown high on purpose: the ridge between
+    // the ring, the cove and the next ring tops out at 329–345 m on the
+    // straight line, but she only turns for home once she is over the cove,
+    // and that natural turn arc bulges out over 385–394 m ground. So the
+    // gate, the stamps on this leg and the return ring all ride at
+    // 400–435 m: following the markers — over the village, then turning —
+    // keeps a positive margin over the arc as well as the straight line.
+    gates: [gate(280, 435, -1980), gate(520, 275, -830),
+            gate(-380, 260, 240), gate(-360, 250, 920)],
+    objectives: [
+      ring(-760, 300, -2280, 34),
+      drop('Pine Hollow'),
+      ring(-350, 370, -1850, 34),
+      drop('Ember Cove'),
+      ring(250, 430, -1200, 32),
+      drop('Lumen Bay'),
+      ring(-60, 245, 60, 32),        // low through the canyon, southbound
+      drop('Skarvik'),
+      land('Home Field strip'),
     ],
   },
 ];

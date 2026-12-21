@@ -5,7 +5,7 @@
 import { clamp, terrainHeight, runwayAt } from './world.js';
 
 export const STALL_SPEED = 26;      // m/s; below this the nose drops
-export const MAX_SPEED = 96;
+export const MAX_SPEED = 108;       // reachable only in a dive or a slipstream
 
 export function newSortie(mission) {
   return {
@@ -36,6 +36,12 @@ export function newSortie(mission) {
     perfects: 0,         // dead-centre rings / bullseye drops / greased landings
     stamps: (mission.stamps || []).map((st) => ({ ...st, got: false })),
     stampsGot: 0,
+    gates: (mission.gates || []).map((g) => ({ ...g, got: false })),
+    gatesGot: 0,
+    boost: 0,            // seconds of slipstream shove left
+    skims: 0,            // low snow-skim passes banked this sortie
+    skimTime: 0,         // seconds held in the skim band on this pass
+    skimArmed: true,     // a skim must be re-armed by climbing away
   };
 }
 
@@ -115,7 +121,9 @@ export function stepFlight(s, input, dt) {
   s.throttle = clamp(s.throttle + input.throttleDelta * dt * 0.55, 0, 1);
 
   // --- engine, drag, gravity along the flight path, fuel burn ---
-  const thrust = s.fuel > 0 ? s.throttle * 21 : 0;
+  // A slipstream gate's shove is free thrust: no fuel, just aurora wind.
+  s.boost = Math.max(0, s.boost - dt);
+  const thrust = (s.fuel > 0 ? s.throttle * 21 : 0) + (s.boost > 0 ? 10 : 0);
   const drag = 0.0038 * s.speed * s.speed + 1.2;
   s.speed += (thrust - drag - Math.sin(s.pitch) * 9.8) * dt;
   s.speed = clamp(s.speed, 8, MAX_SPEED);
@@ -139,6 +147,8 @@ export function stepFlight(s, input, dt) {
   checkObjective(s);
   checkParcelsExhausted(s);
   checkStamps(s);
+  checkGates(s);
+  checkSkim(s, dt);
   checkGround(s);
 }
 
@@ -261,6 +271,49 @@ function checkStamps(s) {
   }
 }
 
+// Slipstream gates: thread the gold chevrons (within 42 m of centre) for
+// points, a burst of free speed and a refreshed combo clock. They sit on
+// the racing line, so taking one is a choice to fly fast and exact.
+function checkGates(s) {
+  for (const g of s.gates) {
+    if (g.got) continue;
+    const d = Math.hypot(s.pos.x - g.x, s.pos.y - g.y, s.pos.z - g.z);
+    if (d < 42) {
+      g.got = true;
+      s.gatesGot += 1;
+      s.boost = 4.5;
+      s.speed = Math.min(MAX_SPEED, s.speed + 11);
+      if (s.combo > 0) s.comboTimer = Math.max(s.comboTimer, 32);
+      pushEvent(s, 'gate',
+        `Slipstream gate (${s.gatesGot}/${s.gates.length}) — boost!`,
+        150, { x: g.x, y: g.y, z: g.z });
+    }
+  }
+}
+
+// Snow skim: hold her fast and low — 6..30 m over snow or water at
+// 48+ m/s — for a breath and the spray off her skis pays. Climbing past
+// 48 m re-arms it, so the rhythm is dive, skim, climb, dive again; it
+// never pays on a landing approach or over a strip, where low is just
+// called landing.
+function checkSkim(s, dt) {
+  const agl = s.pos.y - Math.max(terrainHeight(s.pos.x, s.pos.z), 0);
+  if (agl > 48) s.skimArmed = true;
+  const o = s.mission.objectives[s.objective];
+  const inBand = s.skimArmed && s.time > 5 && agl >= 6 && agl <= 30
+    && s.speed >= 48 && (!o || o.type !== 'land') && !runwayAt(s.pos.x, s.pos.z);
+  if (!inBand) { s.skimTime = Math.max(0, s.skimTime - dt * 2); return; }
+  s.skimTime += dt;
+  if (s.skimTime >= 1.5) {
+    s.skimTime = 0;
+    s.skimArmed = false;
+    s.skims += 1;
+    if (s.combo > 0) s.comboTimer = Math.max(s.comboTimer, 28);
+    pushEvent(s, 'skim', `Snow skim ×${s.skims} — spray off the skis`,
+      100, { x: s.pos.x, y: s.pos.y - 4, z: s.pos.z });
+  }
+}
+
 // Ground contact: a gentle arrival on the right strip finishes the sortie;
 // anything else is a scrape, a bounce, or the end of the mail run.
 function checkGround(s) {
@@ -321,14 +374,15 @@ export function finishSortie(s, success) {
     const timeBonus = Math.max(0, Math.round((s.mission.par - s.time) * 6));
     const careBonus = Math.round(s.fuel * 4 + s.hull * 4);
     const stampBonus = s.stampsGot === s.stamps.length && s.stamps.length > 0 ? 500 : 0;
-    s.score += timeBonus + careBonus + stampBonus;
-    s.bonus = { timeBonus, careBonus, stampBonus };
+    const gateBonus = s.gatesGot === s.gates.length && s.gates.length > 0 ? 400 : 0;
+    s.score += timeBonus + careBonus + stampBonus + gateBonus;
+    s.bonus = { timeBonus, careBonus, stampBonus, gateBonus };
   }
 }
 
 export function gradeFor(s) {
   if (!s.success) return '—';
-  const ratio = s.score / (s.mission.objectives.length * 950);
+  const ratio = s.score / (s.mission.objectives.length * 950 + (s.gates || []).length * 120);
   if (ratio > 0.92) return 'S';
   if (ratio > 0.78) return 'A';
   if (ratio > 0.62) return 'B';

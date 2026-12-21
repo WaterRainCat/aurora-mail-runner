@@ -20,7 +20,7 @@ export class Input {
         else if (k === 'r') this.onAction('restart');
         else if (k === 'h') this.onAction('help');
         else if (k === 'enter') this.onAction('confirm');
-        else if (k >= '1' && k <= '4') this.onAction('mission' + k);
+        else if (k >= '1' && k <= '5') this.onAction('mission' + k);
       }
       this.keys.add(k);
     });

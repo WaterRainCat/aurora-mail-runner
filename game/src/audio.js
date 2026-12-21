@@ -95,6 +95,16 @@ export class SoundDeck {
     [880, 1108, 1318, 1760].forEach((f, i) =>
       setTimeout(() => this.blip(f * lift, 0.5, 'sine', 0.15), i * 75));
   }
+  gateChime() {
+    // A rising whoosh-arpeggio: the wind itself applauding.
+    this.blip(520, 0.42, 'sine', 0.14, 1560);
+    [784, 1046, 1568].forEach((f, i) =>
+      setTimeout(() => this.blip(f, 0.4, 'triangle', 0.13), i * 70));
+  }
+  skimSound() {
+    this.blip(1900, 0.34, 'sine', 0.06, 900);   // spray hissing off the skis
+    this.blip(660, 0.22, 'triangle', 0.09, 880);
+  }
   stampChime() {
     this.blip(1568, 0.3, 'triangle', 0.16);
     setTimeout(() => this.blip(2093, 0.45, 'triangle', 0.13), 90);

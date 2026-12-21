@@ -7,8 +7,10 @@
 A polar-post flight game for the desktop browser. You fly a cream-and-crimson
 mail plane on skis over a snow fjord under the aurora: thread glowing rings,
 drop parcels onto the lantern circles of lit villages, collect the golden
-star stamps, chain objectives into combos, and put her down on an ice strip
-— before the tank runs dry. Four sorties from polar night to first light.
+star stamps, ride the gold slipstream gates for a burst of speed, skim the
+snow low and fast, chain objectives into combos, and put her down on an ice
+strip — before the tank runs dry. Five sorties from polar night to first
+light, ending with a grand tour back south under the aurora crown.
 Pure static files, no network, no libraries: a small software 3D renderer
 on a 2D canvas and synthesised WebAudio sound.
 
@@ -22,14 +24,22 @@ on a 2D canvas and synthesised WebAudio sound.
    circle in a crosswind, thread two rings, and land back at Home Field.
 3. **Storm Lanterns** — seven small rings in gusting snow on a short tank.
 4. **Dawn Express** — first light over the fjord: low canyon rings, three
-   village drops in a freshening breeze, home before the sun clears the ridge.
+   village drops in a freshening breeze, down at Nordlys by sunrise.
+5. **Aurora Crown** — the finale flies the fjord the other way: southbound
+   from beyond Nordlys at aurora peak, four village drops from Pine Hollow
+   to Skarvik with rings between, and home to the Home Field strip.
 
 Rings and drops pay more the nearer their centre you pass or land — dead
 centre is **PERFECT** (+250). Chaining objectives inside the combo clock
 builds a multiplier, and the ✦ star stamps floating off the direct line pay
-200 each and refresh that clock (collect the full set for +500). A clean
-finish adds time, remaining-fuel and hull bonuses and a grade from D to S.
-Best score per mission is saved in your browser.
+200 each and refresh that clock (collect the full set for +500). The ◇ gold
+**slipstream gates** on the racing line pay 150 and shove her faster for a
+few seconds of free boost (thread every gate for +400), and holding her
+fast and low over snow or water banks a **snow skim** (+100) — climb away
+to re-arm it, then dive again. A clean finish adds time, remaining-fuel
+and hull bonuses and a grade from D to S. Best score per mission and six
+pilot-log badges (Dead Centre, Combo ×5, Full Stamp Set, Slipstream Rider,
+Snow Skimmer, Aurora Crown) are saved in your browser.
 
 New pilot aids: a dotted arc shows exactly where a parcel dropped *now*
 would land (green cross = inside the lanterns), green glidepath gates mark
@@ -39,7 +49,7 @@ edge chevron points at anything out of frame.
 
 ![Dropping on Nordlys at first light, dotted aim arc ending in a green cross inside the lantern circle](screenshots/2-parcel-drop.jpg)
 ![Final approach to the Nordlys strip, on glidepath through the gates](screenshots/3-final-approach.jpg)
-![Dawn Express: first light over the fjord, last ring ahead and a star stamp to port](screenshots/4-dawn-express.jpg)
+![Aurora Crown finale, southbound: lining up on a gold slipstream gate with Lumen Bay beyond](screenshots/4-aurora-crown.jpg)
 
 ## Controls
 

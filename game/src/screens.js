@@ -24,20 +24,38 @@ function card(ctx, x, y, w, h, alpha) {
   ctx.stroke();
 }
 
-// Mission card rectangles on the title screen, shared with click handling.
-export function missionCardRects(W, H) {
-  const n = MISSIONS.length;
-  const w = Math.min(308, (W - 72 - (n - 1) * 16) / n);
-  const h = Math.min(228, H * 0.32);
-  const total = w * n + (n - 1) * 16;
-  const x0 = W / 2 - total / 2;
-  const y = H - h - Math.max(54, H * 0.075);
-  return MISSIONS.map((m, i) => ({ x: x0 + i * (w + 16), y, w, h, mission: m }));
+// Set ctx.font to `weight px family`, shrinking px until the text fits
+// maxWidth, so a narrow window scales type down instead of clipping it.
+// Returns the px actually used. On a wide window nothing shrinks.
+function fitFont(ctx, text, weight, px, family, maxWidth) {
+  let size = px;
+  ctx.font = `${weight} ${size}px ${family}`;
+  const width = ctx.measureText(text).width;
+  if (width > maxWidth && width > 0) {
+    size = Math.max(9, Math.floor(px * (maxWidth / width) * 10) / 10);
+    ctx.font = `${weight} ${size}px ${family}`;
+  }
+  return size;
 }
 
-const CARD_ACCENTS = ['#3dffc0', '#ffb84a', '#8fd0ff', '#ff9a6a'];
+// Mission card rectangles on the title screen, shared with click handling.
+// Small windows trade margin for card room: tighter gaps, taller cards,
+// so five sorties still fit across an 800×600 window without spilling.
+export function missionCardRects(W, H) {
+  const n = MISSIONS.length;
+  const small = W < 1024 || H < 660;
+  const gap = small ? 10 : 16;
+  const w = Math.min(308, (W - (small ? 40 : 72) - (n - 1) * gap) / n);
+  const h = small ? Math.min(244, H * 0.4) : Math.min(228, H * 0.32);
+  const total = w * n + (n - 1) * gap;
+  const x0 = W / 2 - total / 2;
+  const y = H - h - (small ? 42 : Math.max(54, H * 0.075));
+  return MISSIONS.map((m, i) => ({ x: x0 + i * (w + gap), y, w, h, mission: m }));
+}
 
-export function drawTitle(ctx, W, H, best, t) {
+const CARD_ACCENTS = ['#3dffc0', '#ffb84a', '#8fd0ff', '#ff9a6a', '#c9a0ff'];
+
+export function drawTitle(ctx, W, H, best, t, badges) {
   shade(ctx, W, H, 0.18);
   // Extra dusk behind the masthead so an aurora band never cuts across the
   // title text; the curtains still show at the sides and below.
@@ -48,20 +66,24 @@ export function drawTitle(ctx, W, H, best, t) {
   ctx.fillRect(0, 0, W, H * 0.44);
   ctx.textAlign = 'center';
   ctx.fillStyle = AMBER;
-  ctx.font = '700 17px system-ui, sans-serif';
-  ctx.fillText('✉  P O L A R   P O S T   ·   E S T .   U N D E R   T H E   A U R O R A', W / 2, H * 0.1);
+  const eyebrow = '✉  P O L A R   P O S T   ·   E S T .   U N D E R   T H E   A U R O R A';
+  fitFont(ctx, eyebrow, 700, 17, 'system-ui, sans-serif', W - 48);
+  ctx.fillText(eyebrow, W / 2, H * 0.1);
   ctx.shadowColor = 'rgba(61,255,192,0.55)';
   ctx.shadowBlur = 26;
   ctx.fillStyle = INK;
-  ctx.font = `900 ${Math.round(Math.min(92, W * 0.072))}px Georgia, 'Times New Roman', serif`;
-  ctx.fillText('Aurora Mail Runner', W / 2, H * 0.1 + Math.min(92, W * 0.072) + 14);
+  const titlePx = fitFont(ctx, 'Aurora Mail Runner', 900,
+    Math.round(Math.min(92, W * 0.072)), "Georgia, 'Times New Roman', serif", W - 48);
+  ctx.fillText('Aurora Mail Runner', W / 2, H * 0.1 + titlePx + 14);
   ctx.shadowBlur = 0;
   ctx.fillStyle = DIM;
-  ctx.font = '600 19px system-ui, sans-serif';
-  ctx.fillText('Thread the aurora rings, drop parcels to the fjord villages, and land on the ice — before the tank runs dry.', W / 2, H * 0.1 + Math.min(92, W * 0.072) + 52);
+  const subtitle = 'Thread the aurora rings, drop parcels to the fjord villages, and land on the ice — before the tank runs dry.';
+  fitFont(ctx, subtitle, 600, 19, 'system-ui, sans-serif', W - 48);
+  ctx.fillText(subtitle, W / 2, H * 0.1 + titlePx + 52);
   ctx.fillStyle = 'rgba(255,214,90,0.92)';
-  ctx.font = '700 15.5px system-ui, sans-serif';
-  ctx.fillText('Chain objectives for COMBO multipliers · grab the ✦ star stamps · dead-centre pays PERFECT', W / 2, H * 0.1 + Math.min(92, W * 0.072) + 80);
+  const sellLine = 'Chain COMBOs · grab ✦ star stamps · thread ◇ slipstream gates · skim the snow · dead-centre pays PERFECT';
+  fitFont(ctx, sellLine, 700, 15.5, 'system-ui, sans-serif', W - 48);
+  ctx.fillText(sellLine, W / 2, H * 0.1 + titlePx + 80);
 
   const rects = missionCardRects(W, H);
   rects.forEach((r, i) => {
@@ -72,60 +94,93 @@ export function drawTitle(ctx, W, H, best, t) {
     ctx.beginPath();
     ctx.roundRect(r.x + 18, r.y + 14, 44, 5, 2.5);
     ctx.fill();
-    if (m.dawn > 0.5) {
+    const badge = m.id === 'aurora-crown' ? ['♛ FINALE', '#c9a0ff']
+      : m.dawn > 0.5 ? ['☀ DAWN', '#ffb37a']
+      : m.storm > 0.6 ? ['❄ STORM', '#8fd0ff'] : null;
+    if (badge) {
       ctx.textAlign = 'right';
-      ctx.fillStyle = '#ffb37a';
-      ctx.font = '800 12px system-ui, sans-serif';
-      ctx.fillText('☀ DAWN', r.x + r.w - 18, r.y + 20);
-    } else if (m.storm > 0.6) {
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#8fd0ff';
-      ctx.font = '800 12px system-ui, sans-serif';
-      ctx.fillText('❄ STORM', r.x + r.w - 18, r.y + 20);
+      ctx.fillStyle = badge[1];
+      // Keep clear of the accent bar on narrow cards.
+      fitFont(ctx, badge[0], 800, 12, 'system-ui, sans-serif', r.w - 84);
+      ctx.fillText(badge[0], r.x + r.w - 18, r.y + 20);
     }
+    // Five cards share the row now, so card type shrinks to fit its card:
+    // narrower padding, fitted title/meta, and a brief capped to the lines
+    // that fit above the footer (ellipsised rather than overprinting it).
+    const pad = r.w < 170 ? 12 : 20;
+    const inner = r.w - pad * 2;
     ctx.textAlign = 'left';
     ctx.fillStyle = MINT;
-    ctx.font = '800 20px system-ui, sans-serif';
-    ctx.fillText(m.title, r.x + 20, r.y + 48);
+    fitFont(ctx, m.title, 800, r.w < 260 ? 17 : 20, 'system-ui, sans-serif', inner);
+    ctx.fillText(m.title, r.x + pad, r.y + 48);
+    const narrow = r.w < 190;
+    const metaLines = narrow
+      ? [`${m.objectives.length} obj · fuel ${m.fuel}%`,
+         `✦ ${(m.stamps || []).length} stamps · ◇ ${(m.gates || []).length} gates`]
+      : [`${m.objectives.length} obj · ✦ ${(m.stamps || []).length} · ◇ ${(m.gates || []).length} · fuel ${m.fuel}%`];
+    const briefPx = r.w < 170 ? 12.5 : r.w < 260 ? 14 : 15.5;
+    const briefLine = r.w < 170 ? 16 : r.w < 260 ? 19 : 21;
+    const briefY = r.y + (r.w < 170 ? 68 : 74);
+    const metaTop = r.y + r.h - 52 - (metaLines.length - 1) * 19;
+    const maxBriefLines = Math.max(1,
+      Math.floor((metaTop - 14 - briefY) / briefLine) + 1);
     ctx.fillStyle = INK;
-    ctx.font = '500 15.5px system-ui, sans-serif';
-    wrapText(ctx, m.brief, r.x + 20, r.y + 74, r.w - 40, 21);
+    ctx.font = `500 ${briefPx}px system-ui, sans-serif`;
+    wrapText(ctx, m.brief, r.x + pad, briefY, inner, briefLine, maxBriefLines);
     ctx.fillStyle = DIM;
-    ctx.font = '600 14px system-ui, sans-serif';
-    const meta = `${m.objectives.length} objectives · ✦ ${(m.stamps || []).length} stamps · fuel ${m.fuel}%`;
-    ctx.fillText(meta, r.x + 20, r.y + r.h - 52);
+    metaLines.forEach((meta, li) => {
+      fitFont(ctx, meta, 600, 13.5, 'system-ui, sans-serif', inner);
+      ctx.fillText(meta, r.x + pad, metaTop + li * 19);
+    });
     const bestScore = best[m.id];
+    const bestText = bestScore
+      ? (narrow ? `Best ${bestScore}` : `Best score ${bestScore}`)
+      : (narrow ? 'Not flown' : 'Not flown yet');
     ctx.fillStyle = bestScore ? AMBER : DIM;
-    ctx.font = '700 15px system-ui, sans-serif';
-    ctx.fillText(bestScore ? `Best score ${bestScore}` : 'Not flown yet', r.x + 20, r.y + r.h - 26);
+    fitFont(ctx, bestText, 700, 15, 'system-ui, sans-serif', inner * 0.58);
+    ctx.fillText(bestText, r.x + pad, r.y + r.h - 26);
     ctx.fillStyle = AMBER;
-    ctx.font = '800 15px system-ui, sans-serif';
+    fitFont(ctx, `FLY  [${i + 1}]`, 800, 15, 'system-ui, sans-serif', inner * 0.4);
     ctx.textAlign = 'right';
-    ctx.fillText(`FLY  [${i + 1}]`, r.x + r.w - 20, r.y + r.h - 26);
+    ctx.fillText(`FLY  [${i + 1}]`, r.x + r.w - pad, r.y + r.h - 26);
   });
 
   ctx.textAlign = 'center';
   ctx.fillStyle = DIM;
-  ctx.font = '600 15px system-ui, sans-serif';
   const pulse = 0.65 + 0.35 * Math.sin(t * 2.6);
   ctx.globalAlpha = pulse;
-  ctx.fillText('Click a mission or press 1–4 · H for the pilot’s handbook · C swaps chase / cockpit', W / 2, H - 26);
+  const log = badges && badges.total
+    ? ` · Pilot log: ${badges.earned}/${badges.total} badges` : '';
+  const footer = 'Click a mission or press 1–5 · H for the pilot’s handbook · C swaps chase / cockpit' + log;
+  fitFont(ctx, footer, 600, 15, 'system-ui, sans-serif', W - 32);
+  ctx.fillText(footer, W / 2, H - 26);
   ctx.globalAlpha = 1;
 }
 
-function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+// Word-wrap into at most maxLines lines; if the text runs longer, the last
+// line is trimmed to fit with an ellipsis instead of spilling onward.
+function wrapText(ctx, text, x, y, maxWidth, lineHeight, maxLines = Infinity) {
   const words = text.split(' ');
-  let line = '', cy = y;
+  const lines = [];
+  let line = '';
   for (const word of words) {
     const trial = line ? line + ' ' + word : word;
     if (ctx.measureText(trial).width > maxWidth && line) {
-      ctx.fillText(line, x, cy);
+      lines.push(line);
       line = word;
-      cy += lineHeight;
     } else line = trial;
   }
-  if (line) ctx.fillText(line, x, cy);
-  return cy;
+  if (line) lines.push(line);
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    let last = lines[maxLines - 1];
+    while (last && ctx.measureText(last + '…').width > maxWidth) {
+      last = last.slice(0, last.lastIndexOf(' '));
+    }
+    lines[maxLines - 1] = last + '…';
+  }
+  lines.forEach((l, i) => ctx.fillText(l, x, y + i * lineHeight));
+  return y + (lines.length - 1) * lineHeight;
 }
 
 // [key, what, short key, short what] — the short pair is for short windows,
@@ -163,8 +218,10 @@ export function drawHelp(ctx, W, H) {
   const tips = [
     'Rings score more the nearer their centre you pass — dead centre is PERFECT (+250).',
     'Chain objectives quickly to build a COMBO multiplier; ✦ star stamps pay 200',
-    'and refresh the combo clock. Parcels keep your speed — the dotted arc shows',
-    'exactly where one dropped now would land. Green cross: let her go.',
+    'and refresh the combo clock. ◇ Gold slipstream gates pay 150 and boost',
+    'your speed for a few seconds. Hold her fast and low over snow or water',
+    'for a snow skim (+100), then climb to re-arm it. Parcels keep your speed;',
+    'the dotted arc shows where one dropped now would land — green = go.',
     'Land through the green glidepath gates, slow and flat along the lanterns —',
     'sink under 7 m/s. Too high over the strip? Circle once to lose height.',
     'Too slow in the air and she stalls: nose down, add power.',
@@ -221,10 +278,12 @@ export function drawPause(ctx, W, H) {
   ctx.fillText('R — restart the sortie · H — pilot’s handbook · M — mute', W / 2, y + 158);
 }
 
-export function drawDebrief(ctx, W, H, s, isBest) {
+export function drawDebrief(ctx, W, H, s, isBest, newBadges) {
   shade(ctx, W, H, 0.55);
   const w = Math.min(640, W - 80);
-  const rowCount = 6 + (s.bonus ? 2 + (s.bonus.stampBonus ? 1 : 0) : 0);
+  const rowCount = 7 + (s.bonus
+    ? 2 + (s.bonus.stampBonus ? 1 : 0) + (s.bonus.gateBonus ? 1 : 0) : 0)
+    + (newBadges && newBadges.length ? 1 : 0);
   const h = Math.min(150 + rowCount * 34 + 108, H - 56);
   const x = W / 2 - w / 2, y = H / 2 - h / 2;
   card(ctx, x, y, w, h, 0.97);
@@ -257,12 +316,14 @@ export function drawDebrief(ctx, W, H, s, isBest) {
     ['Perfect passes', String(s.perfects || 0)],
     ['Best combo', s.maxCombo >= 2 ? '×' + s.maxCombo : '—'],
     ['Star stamps ✦', `${s.stampsGot || 0} / ${(s.stamps || []).length}`],
+    ['Slipstream gates ◇ · snow skims', `${s.gatesGot || 0} / ${(s.gates || []).length} · ${s.skims || 0}`],
     ['Fuel · hull remaining', `${Math.round(s.fuel)}% · ${Math.round(s.hull)}%`],
   ];
   if (s.bonus) {
     rows.push(['Time bonus', '+' + s.bonus.timeBonus]);
     rows.push(['Fuel & hull bonus', '+' + s.bonus.careBonus]);
     if (s.bonus.stampBonus) rows.push(['Full stamp set bonus', '+' + s.bonus.stampBonus]);
+    if (s.bonus.gateBonus) rows.push(['Every slipstream gate bonus', '+' + s.bonus.gateBonus]);
   }
   ctx.textAlign = 'left';
   let cy = y + 150;
@@ -277,6 +338,14 @@ export function drawDebrief(ctx, W, H, s, isBest) {
     ctx.textAlign = 'left';
     cy += 34;
   }
+  if (newBadges && newBadges.length) {
+    ctx.fillStyle = '#ffd65a';
+    ctx.font = `800 ${newBadges.join(' · ').length > 38 ? 14.5 : 16.5}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('✦ Pilot log badge' + (newBadges.length > 1 ? 's' : '')
+      + ' earned: ' + newBadges.join(' · '), W / 2, cy + 2);
+    cy += 34;
+  }
   cy += 10;
   ctx.strokeStyle = 'rgba(140,200,250,0.4)';
   ctx.beginPath(); ctx.moveTo(x + 64, cy - 24); ctx.lineTo(x + w - 64, cy - 24); ctx.stroke();
@@ -286,5 +355,5 @@ export function drawDebrief(ctx, W, H, s, isBest) {
   ctx.fillText('SCORE  ' + s.score + (isBest ? '   ·   NEW BEST' : ''), W / 2, cy + 22);
   ctx.fillStyle = DIM;
   ctx.font = '600 16px system-ui, sans-serif';
-  ctx.fillText('Click or Enter — fly it again · 1–4 — another mission · Esc — title', W / 2, y + h - 28);
+  ctx.fillText('Click or Enter — fly it again · 1–5 — another mission · Esc — title', W / 2, y + h - 28);
 }

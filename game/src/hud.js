@@ -135,7 +135,8 @@ function objectiveBanner(ctx, W, s) {
   const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60);
   ctx.fillText(
     `Score ${s.score}   ·   ${mins}:${String(secs).padStart(2, '0')}   ·   Parcels ${s.parcelsLeft}` +
-    (s.stamps && s.stamps.length ? `   ·   ✦ ${s.stampsGot}/${s.stamps.length}` : ''),
+    (s.stamps && s.stamps.length ? `   ·   ✦ ${s.stampsGot}/${s.stamps.length}` : '') +
+    (s.gates && s.gates.length ? `   ·   ◇ ${s.gatesGot}/${s.gates.length}` : ''),
     x + 16, y + 78,
   );
   // Combo chain: how hot the streak is and how long is left to feed it.
@@ -151,6 +152,21 @@ function objectiveBanner(ctx, W, s) {
     const frac = clamp(s.comboTimer / 50, 0, 1);
     if (frac > 0.02) {
       ctx.beginPath(); ctx.roundRect(cx + 124, cy + 14, Math.max(8, 48 * frac), 9, 4); ctx.fill();
+    }
+  }
+  // Slipstream boost: how much free shove is left in the tank of wind.
+  if (s.boost > 0) {
+    const bw = 252, bx = x, by = y + (s.combo >= 2 && s.comboTimer > 0 ? 162 : 114);
+    panel(ctx, bx, by, bw, 40, 0.66);
+    ctx.fillStyle = '#ffc440';
+    ctx.font = '900 16px system-ui, sans-serif';
+    ctx.fillText('◇ SLIPSTREAM BOOST', bx + 14, by + 26);
+    ctx.fillStyle = 'rgba(120,160,210,0.3)';
+    ctx.beginPath(); ctx.roundRect(bx + 196, by + 14, 42, 9, 4); ctx.fill();
+    ctx.fillStyle = '#ffc440';
+    const frac = clamp(s.boost / 4.5, 0, 1);
+    if (frac > 0.02) {
+      ctx.beginPath(); ctx.roundRect(bx + 196, by + 14, Math.max(7, 42 * frac), 9, 4); ctx.fill();
     }
   }
   if (info) {
@@ -213,6 +229,16 @@ function minimap(ctx, W, H, s) {
     ctx.arc(mx(o.x), mz(o.z), i === s.objective ? 5 : 3.4, 0, Math.PI * 2);
     ctx.fill();
   });
+  // Slipstream gates still open, gold diamonds on the racing line.
+  for (const g of s.gates || []) {
+    if (g.got) continue;
+    ctx.save();
+    ctx.translate(mx(g.x), mz(g.z));
+    ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = '#ffc440';
+    ctx.fillRect(-3.4, -3.4, 6.8, 6.8);
+    ctx.restore();
+  }
   // The plane, a little amber arrow.
   ctx.save();
   ctx.translate(mx(s.pos.x), mz(s.pos.z));
@@ -243,7 +269,7 @@ export function drawToasts(ctx, W, toasts, now) {
     const text = toast.points ? `${toast.text}  +${toast.points}` : toast.text;
     const w = ctx.measureText(text).width + 44;
     panel(ctx, W / 2 - w / 2, y - 30, w, 44, 0.66);
-    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : toast.kind === 'stamp' || toast.kind === 'perfect' ? '#ffd65a' : MINT;
+    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : toast.kind === 'stamp' || toast.kind === 'perfect' || toast.kind === 'gate' ? '#ffd65a' : toast.kind === 'skim' ? '#d8ecff' : MINT;
     ctx.fillText(text, W / 2, y);
     y += 54;
   }
@@ -335,6 +361,17 @@ function hintBar(ctx, W, H, s, view) {
     }
   } else if (o && o.type === 'ring' && s.combo >= 3) {
     hint = 'Combo ×' + s.combo + ' — chain the next objective in time';
+  }
+  // On a landing objective the approach panel owns the bottom centre;
+  // a gate hint there would overprint it, and the glidepath matters more.
+  if (!hint && s.gates && !(o && o.type === 'land')) {
+    const near = s.gates.find((g) => !g.got
+      && Math.hypot(g.x - s.pos.x, g.y - s.pos.y, g.z - s.pos.z) < 780);
+    if (near) hint = '◇ Gold slipstream gate ahead — thread it for a speed boost';
+  }
+  if (!hint && s.mission.id === 'first-light' && s.objective >= 1
+      && s.skims === 0 && s.skimArmed && s.speed >= 48) {
+    hint = 'Dive low over the snow or water and hold it — snow skims pay';
   }
   if (!hint) return;
   ctx.font = '700 15.5px system-ui, sans-serif';
