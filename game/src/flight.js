@@ -42,6 +42,13 @@ export function newSortie(mission) {
     skims: 0,            // low snow-skim passes banked this sortie
     skimTime: 0,         // seconds held in the skim band on this pass
     skimArmed: true,     // a skim must be re-armed by climbing away
+    surgeCharge: 0,      // 0..100 aurora charge; full charge ignites a Surge
+    surge: 0,            // seconds of Aurora Surge left (in-air + touchdown ×2)
+    surgeGlow: 0,        // 0..1 smoothed glow the renderer reads
+    surges: 0,           // Surges ignited this sortie
+    surgeBonus: 0,       // extra points the ×2 has paid this sortie
+    surgeEarned: 0,      // extra points from the Surge currently burning
+    landingBreakdown: null, // sink/speed/centre split of the touchdown
   };
 }
 
@@ -77,7 +84,7 @@ function pushEvent(s, kind, text, points, pos) {
 // Bank an objective: quality 0..1 (1 = dead centre). Chaining objectives
 // inside the combo clock multiplies the take, and a near-perfect pass pays
 // a flat bonus — the reason to fly the line, not just near it.
-function awardObjective(s, base, label, quality, pos) {
+function awardObjective(s, base, label, quality, pos, opts) {
   s.combo = s.comboTimer > 0 ? s.combo + 1 : 1;
   s.comboTimer = 50;
   s.maxCombo = Math.max(s.maxCombo, s.combo);
@@ -85,16 +92,54 @@ function awardObjective(s, base, label, quality, pos) {
   if (perfect) s.perfects += 1;
   const comboBonus = Math.round(base * 0.18 * Math.min(s.combo - 1, 6));
   const perfectBonus = perfect ? 250 : 0;
-  const pts = base + comboBonus + perfectBonus;
   const tags = [];
   if (perfect) tags.push('PERFECT');
   if (s.combo >= 2) tags.push('COMBO ×' + s.combo);
+  if (s.surge > 0) tags.push('SURGE ×2');
+  const pts = payWithSurge(s, base + comboBonus + perfectBonus);
   pushEvent(s, perfect ? 'perfect' : 'good',
     label + (tags.length ? ' — ' + tags.join(' · ') : ''), pts, pos);
+  // The objective that fills the meter pays normal points, then ignites
+  // the Surge for whatever she flies next. The touchdown opts out: the
+  // sortie ends on the strip, so charge banked there could only ignite
+  // a Surge with nothing left to score — a free "1 ignited · +0 bonus"
+  // (and a free Surge Rider badge) on the debrief.
+  if (!opts || !opts.noCharge) addCharge(s, perfect ? 45 : 35, pos);
   return pts;
 }
 
 function breakCombo(s) { s.combo = 0; s.comboTimer = 0; }
+
+// --- Aurora Surge: flying the line charges the sky -----------------------
+// Airborne objectives, stamps, gates and skims feed the charge meter; at
+// 100 the aurora ignites for 12 seconds and in-air points burn double —
+// and so does the touchdown, if she lands while it still burns (only the
+// finish bonuses — time, fuel & hull, stamp set, gates — pay face
+// value). The charge does not decay and does not refill mid-Surge, so
+// the play is to time the ignition just before a rich stretch, or save
+// it for the landing — a PERFECT ring inside a Surge is the biggest
+// single payday on the fjord.
+export const SURGE_SECONDS = 12;
+
+function payWithSurge(s, base) {
+  if (s.surge <= 0) return base;
+  s.surgeBonus += base;
+  s.surgeEarned += base;
+  return base * 2;
+}
+
+function addCharge(s, amount, pos) {
+  if (s.surge > 0 || s.finished) return;
+  s.surgeCharge = Math.min(100, s.surgeCharge + amount);
+  if (s.surgeCharge >= 100) {
+    s.surgeCharge = 0;
+    s.surge = SURGE_SECONDS;
+    s.surges += 1;
+    s.surgeEarned = 0;
+    pushEvent(s, 'surge',
+      '⚡ AURORA SURGE — in-air + touchdown points ×2 for ' + SURGE_SECONDS + ' s', 0, pos);
+  }
+}
 
 // Advance the sortie by dt seconds under the pilot's input
 // {pitch, roll, throttleDelta} each in -1..1 (throttleDelta scaled by dt).
@@ -107,6 +152,18 @@ export function stepFlight(s, input, dt) {
     s.comboTimer -= dt;
     if (s.comboTimer <= 0) s.combo = 0;
   }
+  if (s.surge > 0) {
+    s.surge -= dt;
+    if (s.surge <= 0) {
+      s.surge = 0;
+      pushEvent(s, 'surgeEnd',
+        'Aurora Surge fades — +' + s.surgeEarned + ' bonus banked');
+    }
+  }
+  // The sky brightens and dims smoothly around the Surge, never snapping.
+  const glowTarget = s.surge > 0 ? 1 : 0;
+  s.surgeGlow = clamp((s.surgeGlow || 0)
+    + clamp(glowTarget - (s.surgeGlow || 0), -dt * 0.9, dt * 1.8), 0, 1);
   const m = s.mission;
 
   // --- controls: bank turns the plane, pitch trades speed for height ---
@@ -240,6 +297,19 @@ function checkObjective(s) {
       s._ringBest.minD = d;
     }
     const best = s._ringBest.minD;
+    // Near miss: she clipped past the rim without threading it. One small
+    // consolation per ring (and a sip of aurora charge) so a brave line
+    // that just misses still feels read by the game, not ignored.
+    if (best >= o.r && best < o.r * 1.45 && d > best + 10
+        && s._nearMissIdx !== s.objective) {
+      s._nearMissIdx = s.objective; // once per ring, however often she circles
+      const pts = payWithSurge(s, 75);
+      pushEvent(s, 'near',
+        `Near miss — ${Math.round(best - o.r)} m outside the rim`
+        + (s.surge > 0 ? ' · SURGE ×2' : ''),
+        pts, { x: o.x, y: o.y, z: o.z });
+      addCharge(s, 10, { x: o.x, y: o.y, z: o.z });
+    }
     const passed = best < o.r && (d > best + 7 || d > o.r * 1.15);
     if (passed) {
       const base = Math.round(500 + 600 * (1 - best / o.r));
@@ -265,8 +335,10 @@ function checkStamps(s) {
       s.stampsGot += 1;
       if (s.combo > 0) s.comboTimer = Math.max(s.comboTimer, 35);
       pushEvent(s, 'stamp',
-        `Star stamp collected (${s.stampsGot}/${s.stamps.length})`,
-        200, { x: st.x, y: st.y, z: st.z });
+        `Star stamp collected (${s.stampsGot}/${s.stamps.length})`
+        + (s.surge > 0 ? ' · SURGE ×2' : ''),
+        payWithSurge(s, 200), { x: st.x, y: st.y, z: st.z });
+      addCharge(s, 25, { x: st.x, y: st.y, z: st.z });
     }
   }
 }
@@ -285,8 +357,10 @@ function checkGates(s) {
       s.speed = Math.min(MAX_SPEED, s.speed + 11);
       if (s.combo > 0) s.comboTimer = Math.max(s.comboTimer, 32);
       pushEvent(s, 'gate',
-        `Slipstream gate (${s.gatesGot}/${s.gates.length}) — boost!`,
-        150, { x: g.x, y: g.y, z: g.z });
+        `Slipstream gate (${s.gatesGot}/${s.gates.length}) — boost!`
+        + (s.surge > 0 ? ' · SURGE ×2' : ''),
+        payWithSurge(s, 150), { x: g.x, y: g.y, z: g.z });
+      addCharge(s, 20, { x: g.x, y: g.y, z: g.z });
     }
   }
 }
@@ -309,8 +383,10 @@ function checkSkim(s, dt) {
     s.skimArmed = false;
     s.skims += 1;
     if (s.combo > 0) s.comboTimer = Math.max(s.comboTimer, 28);
-    pushEvent(s, 'skim', `Snow skim ×${s.skims} — spray off the skis`,
-      100, { x: s.pos.x, y: s.pos.y - 4, z: s.pos.z });
+    pushEvent(s, 'skim', `Snow skim ×${s.skims} — spray off the skis`
+      + (s.surge > 0 ? ' · SURGE ×2' : ''),
+      payWithSurge(s, 100), { x: s.pos.x, y: s.pos.y - 4, z: s.pos.z });
+    addCharge(s, 15, { x: s.pos.x, y: s.pos.y, z: s.pos.z });
   }
 }
 
@@ -327,9 +403,25 @@ function checkGround(s) {
     s.pos.y = strip.y + 2.2;
     s.landed = true;
     if (o && o.type === 'land' && o.runway === strip) {
-      const softness = Math.round(500 + 500 * clamp(1 + sink / 7, 0, 1));
-      awardObjective(s, softness, `Touchdown on the ${strip.name}`,
-        clamp(1 + sink / 7, 0, 1), { x: s.pos.x, y: s.pos.y, z: s.pos.z });
+      // The touchdown is judged in three visible parts — how softly she
+      // sank, how slowly she arrived, and how close to the centreline —
+      // so the debrief can show exactly what a better arrival is worth.
+      // Same 1000-point ceiling the old softness-only score had.
+      const across = (s.pos.x - strip.x) * Math.cos(strip.heading)
+        + (s.pos.z - strip.z) * Math.sin(strip.heading);
+      const sinkQ = clamp(1 + sink / 7, 0, 1);
+      const speedQ = clamp(1 - (s.speed - 30) / 28, 0, 1);
+      const centreQ = clamp(1 - Math.abs(across) / (strip.width / 2), 0, 1);
+      s.landingBreakdown = {
+        sinkPts: Math.round(400 * sinkQ),
+        speedPts: Math.round(300 * speedQ),
+        centrePts: Math.round(300 * centreQ),
+        sink, speed: s.speed, offset: Math.abs(across),
+      };
+      const base = s.landingBreakdown.sinkPts
+        + s.landingBreakdown.speedPts + s.landingBreakdown.centrePts;
+      awardObjective(s, base, `Touchdown on the ${strip.name}`,
+        base / 1000, { x: s.pos.x, y: s.pos.y, z: s.pos.z }, { noCharge: true });
       s.objective += 1;
       finishSortie(s, true);
     } else {
@@ -364,8 +456,9 @@ function checkGround(s) {
   }
 }
 
-// Score the sortie: objective points already banked, plus time, fuel and
-// hull bonuses on a clean finish.
+// Score the sortie: objective points already banked, plus time, fuel &
+// hull, stamp-set and gate finish bonuses on a clean finish — these
+// always pay face value, Surge or no Surge.
 export function finishSortie(s, success) {
   if (s.finished) return;
   s.finished = true;

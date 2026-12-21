@@ -8,13 +8,16 @@ A polar-post flight game for the desktop browser. You fly a cream-and-crimson
 mail plane on skis over a snow fjord under the aurora: thread glowing rings,
 drop parcels onto the lantern circles of lit villages, collect the golden
 star stamps, ride the gold slipstream gates for a burst of speed, skim the
-snow low and fast, chain objectives into combos, and put her down on an ice
-strip — before the tank runs dry. Five sorties from polar night to first
-light, ending with a grand tour back south under the aurora crown.
+snow low and fast, chain objectives into combos, charge the sky itself into
+an **Aurora Surge** that doubles everything you score in the air — and
+the touchdown itself, if you land while it still burns — and put
+her down on an ice strip — before the tank runs dry. Snow-goose flocks work
+the fjord alongside you. Five sorties from polar night to first light,
+ending with a grand tour back south under the aurora crown.
 Pure static files, no network, no libraries: a small software 3D renderer
 on a 2D canvas and synthesised WebAudio sound.
 
-![Threading an aurora ring over the fjord](screenshots/1-aurora-ring.jpg)
+![Mid-Aurora-Surge: sky ignited, a goose flock crossing the ring line, PERFECT ring doubled](screenshots/1-aurora-ring.jpg)
 
 ## The sorties
 
@@ -30,16 +33,32 @@ on a 2D canvas and synthesised WebAudio sound.
    to Skarvik with rings between, and home to the Home Field strip.
 
 Rings and drops pay more the nearer their centre you pass or land — dead
-centre is **PERFECT** (+250). Chaining objectives inside the combo clock
+centre is **PERFECT** (+250), and even clipping past a ring's rim pays a
+**near miss** (+75) once per ring. Chaining objectives inside the combo clock
 builds a multiplier, and the ✦ star stamps floating off the direct line pay
 200 each and refresh that clock (collect the full set for +500). The ◇ gold
 **slipstream gates** on the racing line pay 150 and shove her faster for a
 few seconds of free boost (thread every gate for +400), and holding her
 fast and low over snow or water banks a **snow skim** (+100) — climb away
-to re-arm it, then dive again. A clean finish adds time, remaining-fuel
-and hull bonuses and a grade from D to S. Best score per mission and six
-pilot-log badges (Dead Centre, Combo ×5, Full Stamp Set, Slipstream Rider,
-Snow Skimmer, Aurora Crown) are saved in your browser.
+to re-arm it, then dive again.
+
+Scoring in the air also charges the **⚡ Aurora Surge** meter under the
+objective banner: ring/drop objectives +35 (PERFECT +45), stamps +25,
+gates +20, skims +15, near misses +10. At 100% the sky ignites — curtains
+swell and brighten, aurora motes rain past the plane, the water dances —
+and **everything you score in the air — and the touchdown itself, if you
+land while it still burns — doubles for 12 seconds** (only the finish
+bonuses — time, fuel & hull, full stamp set, every gate — pay face
+value). The meter never decays, so the craft is in
+timing the ignition just before a rich stretch, or saving it so the
+landing lands inside it: a PERFECT ring inside a
+Surge is the biggest single payday on the fjord. The touchdown itself is
+judged in three visible parts (sink, speed, centreline) and the debrief
+shows the split, your Surge count and the bonus it banked. A clean finish
+adds time, remaining-fuel and hull bonuses and a grade from D to S. Best
+score per mission and seven pilot-log badges (Dead Centre, Combo ×5, Full
+Stamp Set, Slipstream Rider, Snow Skimmer, Aurora Crown, Surge Rider) are
+saved in your browser.
 
 New pilot aids: a dotted arc shows exactly where a parcel dropped *now*
 would land (green cross = inside the lanterns), green glidepath gates mark
@@ -49,7 +68,7 @@ edge chevron points at anything out of frame.
 
 ![Dropping on Nordlys at first light, dotted aim arc ending in a green cross inside the lantern circle](screenshots/2-parcel-drop.jpg)
 ![Final approach to the Nordlys strip, on glidepath through the gates](screenshots/3-final-approach.jpg)
-![Aurora Crown finale, southbound: lining up on a gold slipstream gate with Lumen Bay beyond](screenshots/4-aurora-crown.jpg)
+![Aurora Crown finale mid-Surge, southbound: lining up on a gold slipstream gate with Lumen Bay beyond](screenshots/4-aurora-crown.jpg)
 
 ## Controls
 

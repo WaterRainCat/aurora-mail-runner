@@ -23,10 +23,29 @@ function panel(ctx, x, y, w, h, alpha) {
 // Objective banner width, shared so the compass ribbon can keep clear of it.
 function bannerWidth(W) { return Math.min(372, Math.max(260, W * 0.36)); }
 
+// Set ctx.font to `weight px`, shrinking px until the text fits maxWidth,
+// so banner lines scale down instead of running under the bearing arrow.
+// On a wide window nothing shrinks.
+function fitFont(ctx, text, weight, px, maxWidth) {
+  let size = px;
+  ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  const width = ctx.measureText(text).width;
+  if (width > maxWidth && width > 0) {
+    size = Math.max(9, Math.floor(px * (maxWidth / width) * 10) / 10);
+    ctx.font = `${weight} ${size}px system-ui, sans-serif`;
+  }
+  return size;
+}
+
 function compassRibbon(ctx, W, headingDeg) {
-  // Never slide under the objective banner on the left.
+  // Never slide under the objective banner on the left: on a narrow
+  // window the centred ribbon would start inside the banner (at 800 px
+  // the banner ends at 304 but the ribbon began at 300, hiding the N
+  // of NW), so nudge the whole ribbon right until it clears it. The
+  // caret and heading readout move with it; wide windows are untouched.
   const w = Math.min(520, Math.max(200, W - 2 * (bannerWidth(W) + 48)));
-  const x = W / 2 - w / 2, y = 14, h = 40;
+  const x = Math.max(W / 2 - w / 2, 16 + bannerWidth(W) + 12), y = 14, h = 40;
+  const cx = x + w / 2;
   panel(ctx, x, y, w, h, 0.55);
   ctx.save();
   ctx.beginPath(); ctx.rect(x + 4, y, w - 8, h); ctx.clip();
@@ -38,7 +57,7 @@ function compassRibbon(ctx, W, headingDeg) {
     let rel = deg - headingDeg;
     while (rel > 180) rel -= 360;
     while (rel < -180) rel += 360;
-    const px = W / 2 + rel * pxPerDeg;
+    const px = cx + rel * pxPerDeg;
     if (px < x + 8 || px > x + w - 8) continue;
     const major = deg % 45 === 0;
     ctx.strokeStyle = major ? INK : DIM;
@@ -50,26 +69,29 @@ function compassRibbon(ctx, W, headingDeg) {
     if (major) {
       ctx.fillStyle = deg === 0 ? MINT : INK;
       ctx.font = '700 17px system-ui, sans-serif';
-      ctx.fillText(names[deg], px, y + 20);
+      // Clamp two-letter labels inside the ribbon so a point sitting at
+      // the edge (NW at heading 003°) is not half-clipped by the panel.
+      ctx.fillText(names[deg], clamp(px, x + 18, x + w - 18), y + 20);
     } else if (deg % 30 === 0) {
       ctx.fillStyle = DIM;
       ctx.font = '600 12px system-ui, sans-serif';
-      ctx.fillText(String(deg / 10).padStart(2, '0'), px, y + 19);
+      ctx.fillText(String(deg / 10).padStart(2, '0'),
+        clamp(px, x + 12, x + w - 12), y + 19);
     }
   }
   ctx.restore();
   // Centre caret and digital heading.
   ctx.fillStyle = AMBER;
   ctx.beginPath();
-  ctx.moveTo(W / 2 - 8, y + h + 2);
-  ctx.lineTo(W / 2 + 8, y + h + 2);
-  ctx.lineTo(W / 2, y + h + 13);
+  ctx.moveTo(cx - 8, y + h + 2);
+  ctx.lineTo(cx + 8, y + h + 2);
+  ctx.lineTo(cx, y + h + 13);
   ctx.closePath();
   ctx.fill();
   ctx.font = '800 19px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = INK;
-  ctx.fillText(String(Math.round(headingDeg)).padStart(3, '0') + '°', W / 2, y + h + 34);
+  ctx.fillText(String(Math.round(headingDeg)).padStart(3, '0') + '°', cx, y + h + 34);
 }
 
 function tape(ctx, x, y, h, label, value, unit, frac, warn) {
@@ -120,7 +142,6 @@ function objectiveBanner(ctx, W, s) {
   ctx.font = '800 15px system-ui, sans-serif';
   ctx.fillText(s.mission.title.toUpperCase(), x + 16, y + 26);
   ctx.fillStyle = INK;
-  ctx.font = '600 16px system-ui, sans-serif';
   let line = 'Sortie complete';
   if (info) {
     const o = info.objective;
@@ -129,19 +150,56 @@ function objectiveBanner(ctx, W, s) {
     else if (o.type === 'drop') line = `${n}  Drop on ${o.label} (SPACE)`;
     else line = `${n}  Land on the ${o.label}`;
   }
+  // Keep clear of the bearing arrow (centred at x + w - 44) and its
+  // distance readout: on a narrow banner the 16 px objective line used
+  // to run underneath the arrow, so shrink it to the space left of it.
+  fitFont(ctx, line, 600, 16, w - 80);
   ctx.fillText(line, x + 16, y + 52);
   ctx.fillStyle = DIM;
-  ctx.font = '600 14px system-ui, sans-serif';
   const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60);
-  ctx.fillText(
+  const scoreLine =
     `Score ${s.score}   ·   ${mins}:${String(secs).padStart(2, '0')}   ·   Parcels ${s.parcelsLeft}` +
     (s.stamps && s.stamps.length ? `   ·   ✦ ${s.stampsGot}/${s.stamps.length}` : '') +
-    (s.gates && s.gates.length ? `   ·   ◇ ${s.gatesGot}/${s.gates.length}` : ''),
-    x + 16, y + 78,
-  );
+    (s.gates && s.gates.length ? `   ·   ◇ ${s.gatesGot}/${s.gates.length}` : '');
+  fitFont(ctx, scoreLine, 600, 14, w - 72);
+  ctx.fillText(scoreLine, x + 16, y + 78);
+  // Aurora Surge meter: always visible under the banner so the charge is
+  // part of every decision — igniting it before a rich stretch (or the
+  // landing) doubles everything she scores in the air, and the
+  // touchdown itself, for 12 seconds.
+  let stackY = y + 114;
+  {
+    const sw = 302, sx = x, sy = stackY;
+    const active = (s.surge || 0) > 0;
+    panel(ctx, sx, sy, sw, 40, active ? 0.78 : 0.62);
+    if (active) {
+      ctx.strokeStyle = '#7dffd8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.roundRect(sx, sy, sw, 40, 10); ctx.stroke();
+    }
+    ctx.fillStyle = active ? '#7dffd8' : DIM;
+    ctx.font = '900 15px system-ui, sans-serif';
+    ctx.fillText(active ? '⚡ AURORA SURGE ×2' : '⚡ AURORA CHARGE', sx + 14, sy + 26);
+    const bx = sx + 178, bw = 72;
+    ctx.fillStyle = 'rgba(120,160,210,0.3)';
+    ctx.beginPath(); ctx.roundRect(bx, sy + 14, bw, 11, 5); ctx.fill();
+    const frac = active ? clamp(s.surge / 12, 0, 1)
+      : clamp((s.surgeCharge || 0) / 100, 0, 1);
+    if (frac > 0.02) {
+      ctx.fillStyle = active ? '#7dffd8' : (frac > 0.7 ? '#ffd65a' : MINT);
+      ctx.beginPath();
+      ctx.roundRect(bx, sy + 14, Math.max(9, bw * frac), 11, 5); ctx.fill();
+    }
+    ctx.fillStyle = INK;
+    ctx.font = '800 14px system-ui, sans-serif';
+    ctx.fillText(active ? s.surge.toFixed(1) + 's'
+      : Math.round(s.surgeCharge || 0) + '%', bx + bw + 7, sy + 26);
+    stackY += 48;
+  }
   // Combo chain: how hot the streak is and how long is left to feed it.
   if (s.combo >= 2 && s.comboTimer > 0) {
-    const cw = 186, cx = x, cy = y + 114;
+    const cw = 186, cx = x, cy = stackY;
+    stackY += 48;
     panel(ctx, cx, cy, cw, 40, 0.66);
     ctx.fillStyle = s.combo >= 4 ? '#ffd65a' : AMBER;
     ctx.font = '900 19px system-ui, sans-serif';
@@ -156,7 +214,8 @@ function objectiveBanner(ctx, W, s) {
   }
   // Slipstream boost: how much free shove is left in the tank of wind.
   if (s.boost > 0) {
-    const bw = 252, bx = x, by = y + (s.combo >= 2 && s.comboTimer > 0 ? 162 : 114);
+    const bw = 252, bx = x, by = stackY;
+    stackY += 48;
     panel(ctx, bx, by, bw, 40, 0.66);
     ctx.fillStyle = '#ffc440';
     ctx.font = '900 16px system-ui, sans-serif';
@@ -186,6 +245,9 @@ function objectiveBanner(ctx, W, s) {
     ctx.textAlign = 'center';
     ctx.fillText(info.dist >= 1000 ? (info.dist / 1000).toFixed(1) + ' km' : Math.round(info.dist) + ' m', ax, y + 92);
   }
+  // Bottom of the left-hand stack, so the tapes can keep clear of it
+  // on short windows instead of sliding under the combo panel.
+  return stackY;
 }
 
 function minimap(ctx, W, H, s) {
@@ -256,20 +318,32 @@ function minimap(ctx, W, H, s) {
   ctx.fillText('N ↑  FJORD CHART', x + 10, y + 17);
 }
 
-// Transient event toasts stacked under the compass.
-export function drawToasts(ctx, W, toasts, now) {
+// Transient event toasts stacked under the compass. On a small window
+// the centred toast would sit on the Surge meter / combo stack, so it
+// drops below that stack and shrinks to fit between the tapes.
+export function drawToasts(ctx, W, H, toasts, now) {
+  const small = W < 1000 || H < 680;
   ctx.textAlign = 'center';
-  let y = 156;
+  let y = small ? 258 : 156;
   for (const toast of toasts) {
     const age = now - toast.at;
     if (age > 3.4) continue;
     const alpha = age < 0.18 ? age / 0.18 : age > 2.8 ? (3.4 - age) / 0.6 : 1;
     ctx.globalAlpha = clamp(alpha, 0, 1);
-    ctx.font = '800 24px system-ui, sans-serif';
     const text = toast.points ? `${toast.text}  +${toast.points}` : toast.text;
+    let px = 24;
+    ctx.font = `800 ${px}px system-ui, sans-serif`;
+    if (small) {
+      const maxText = W - 284; // clear of both 92 px tapes plus margins
+      const tw = ctx.measureText(text).width;
+      if (tw > maxText && tw > 0) {
+        px = Math.max(15, Math.floor(px * (maxText / tw) * 10) / 10);
+        ctx.font = `800 ${px}px system-ui, sans-serif`;
+      }
+    }
     const w = ctx.measureText(text).width + 44;
     panel(ctx, W / 2 - w / 2, y - 30, w, 44, 0.66);
-    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : toast.kind === 'stamp' || toast.kind === 'perfect' || toast.kind === 'gate' ? '#ffd65a' : toast.kind === 'skim' ? '#d8ecff' : MINT;
+    ctx.fillStyle = toast.kind === 'bad' ? '#ff8a7a' : toast.kind === 'warn' ? AMBER : toast.kind === 'surge' || toast.kind === 'surgeEnd' ? '#7dffd8' : toast.kind === 'stamp' || toast.kind === 'perfect' || toast.kind === 'gate' ? '#ffd65a' : toast.kind === 'skim' || toast.kind === 'near' ? '#d8ecff' : MINT;
     ctx.fillText(text, W / 2, y);
     y += 54;
   }
@@ -359,6 +433,12 @@ function hintBar(ctx, W, H, s, view) {
     if (info && info.dist < 1150) {
       hint = 'SPACE drops — dotted arc = landing spot · green cross = inside';
     }
+  } else if ((s.surge || 0) > 0 && !(o && o.type === 'land')) {
+    // On final approach the glidepath panel owns the bottom centre.
+    hint = '⚡ SURGE ×2 — in-air + touchdown points double; score before the sky dims';
+  } else if ((s.surgeCharge || 0) >= 65 && !(o && o.type === 'land')) {
+    hint = '⚡ Aurora charge ' + Math.round(s.surgeCharge)
+      + '% — one more objective may ignite a ×2 Surge';
   } else if (o && o.type === 'ring' && s.combo >= 3) {
     hint = 'Combo ×' + s.combo + ' — chain the next objective in time';
   }
@@ -374,20 +454,34 @@ function hintBar(ctx, W, H, s, view) {
     hint = 'Dive low over the snow or water and hold it — snow skims pay';
   }
   if (!hint) return;
-  ctx.font = '700 15.5px system-ui, sans-serif';
+  // Small window: the bottom-centre hint would overprint the systems
+  // panel (left) and the fjord chart (right), so it rides above both,
+  // centred and shrunk to the gap between them.
+  const small = W < 1000 || H < 680;
+  let px = 15.5;
+  ctx.font = `700 ${px}px system-ui, sans-serif`;
+  if (small) {
+    const maxText = Math.min(400, W - 360);
+    const tw = ctx.measureText(hint).width;
+    if (tw > maxText && tw > 0) {
+      px = Math.max(12, Math.floor(px * (maxText / tw) * 10) / 10);
+      ctx.font = `700 ${px}px system-ui, sans-serif`;
+    }
+  }
   const w = ctx.measureText(hint).width + 40;
-  const y = view === 'cockpit' ? H * 0.7 : H - 44;
-  panel(ctx, W / 2 + 44 - w / 2, y - 24, w, 38, 0.62);
+  const cx = small ? W / 2 : W / 2 + 44;
+  const y = view === 'cockpit' ? H * 0.7 : small ? H - 164 : H - 44;
+  panel(ctx, cx - w / 2, y - 24, w, 38, 0.62);
   ctx.textAlign = 'center';
   ctx.fillStyle = INK;
-  ctx.fillText(hint, W / 2 + 44, y);
+  ctx.fillText(hint, cx, y);
 }
 
 // The whole HUD for one frame of flight.
 export function drawHud(ctx, W, H, s, cam, view) {
   const headingDeg = ((s.heading * 180) / Math.PI % 360 + 360) % 360;
   compassRibbon(ctx, W, headingDeg);
-  objectiveBanner(ctx, W, s);
+  const stackBottom = objectiveBanner(ctx, W, s);
   if (view === 'cockpit') {
     // The lit panel already carries airspeed, altitude, fuel and throttle
     // gauges; stacking the external tapes, systems panel and chart over
@@ -404,8 +498,17 @@ export function drawHud(ctx, W, H, s, cam, view) {
     return;
   }
 
-  const tapeH = Math.min(258, H * 0.37);
-  const tapeY = H / 2 - tapeH / 2;
+  // Small window: start the tapes below the banner/Surge/combo stack
+  // (the combo panel used to cover the AIRSPEED header) and cap their
+  // height so they end above the fjord chart and systems panel.
+  const small = W < 1000 || H < 680;
+  let tapeH = Math.min(258, H * 0.37);
+  let tapeY = H / 2 - tapeH / 2;
+  if (small) {
+    tapeY = Math.max(tapeY, stackBottom + 8);
+    const chartTop = H - Math.min(196, H * 0.27) - 16;
+    tapeH = Math.max(132, Math.min(tapeH, chartTop - 8 - tapeY));
+  }
   tape(ctx, 16, tapeY, tapeH, 'AIRSPEED',
     String(Math.round(s.speed * 1.94)), 'knots · ' + Math.round(s.speed) + ' m/s',
     s.speed / 100, s.speed < STALL_SPEED + 4);

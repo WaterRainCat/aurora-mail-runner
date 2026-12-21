@@ -113,6 +113,20 @@ export class SoundDeck {
     this.blip(110, 0.5, 'triangle', 0.26, 55);       // skis kiss the ice
     this.blip(2400, 0.18, 'sine', 0.05, 1400);       // hiss of snow spray
   }
+  surgeChime() {
+    // The sky itself igniting: a rising aurora arpeggio with a shimmer tail.
+    [659, 880, 1108, 1318, 1760].forEach((f, i) =>
+      setTimeout(() => this.blip(f, 0.65, 'sine', 0.15), i * 85));
+    this.blip(330, 1.1, 'triangle', 0.1, 990);
+  }
+  surgeEndChime() {
+    [1318, 880].forEach((f, i) =>
+      setTimeout(() => this.blip(f, 0.5, 'sine', 0.1), i * 160));
+  }
+  nearMissSound() {
+    // Air whistling off the rim she just clipped past.
+    this.blip(1500, 0.32, 'sine', 0.09, 620);
+  }
   parcelThud() { this.blip(140, 0.25, 'triangle', 0.22, 70); }
   warning() {
     this.blip(392, 0.16, 'square', 0.07);

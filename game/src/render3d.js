@@ -13,6 +13,7 @@ const FOG_NIGHT = [43, 58, 102]; // horizon haze the terrain melts into
 const FOG_DAWN = [108, 96, 118];
 let FOG = FOG_NIGHT;             // set per frame from the mission's dawn factor
 let DAWN = 0;
+let SURGE = 0;                   // 0..1 Aurora Surge glow, set per frame
 const WATER = [22, 54, 98];
 
 function mixArr(a, b, t) {
@@ -198,8 +199,10 @@ function drawSky(ctx, cam, t, storm) {
 function drawAurora(ctx, cam, t, storm) {
   const { W, H } = cam;
   // The aurora is the game's namesake — keep it a visual lead even when the
-  // storm mission dims it a little.
-  const strength = (1 - storm * 0.3) * (1 - DAWN * 0.45);
+  // storm mission dims it a little. During an Aurora Surge the whole sky
+  // ignites: curtains more than double in strength and swell wider, so a
+  // screenshot taken mid-Surge could never be mistaken for a quiet frame.
+  const strength = (1 - storm * 0.3) * (1 - DAWN * 0.45) * (1 + SURGE * 1.25);
   const bands = [
     { base: 0.34, amp: 0.05, hue: 'rgba(64,255,170,', width: 0.3, speed: 0.11, phase: 0 },
     { base: 0.44, amp: 0.065, hue: 'rgba(48,230,205,', width: 0.23, speed: 0.07, phase: 2.2 },
@@ -221,7 +224,8 @@ function drawAurora(ctx, cam, t, storm) {
       const x = fx * W;
       const y = H / 2 - Math.tan(elev - cam.pitch) * cam.focal;
       top.push([x, y]);
-      bottom.push([x, y + H * b.width * (0.75 + 0.35 * Math.sin(az * 3.4 + t * 0.4 + b.phase))]);
+      bottom.push([x, y + H * b.width * (1 + SURGE * 0.55)
+        * (0.75 + 0.35 * Math.sin(az * 3.4 + t * 0.4 + b.phase))]);
     }
     // Curtains glow brightest along their lower edge, like the real thing.
     // Curtain body fades upward; the lower edge carries the glow. The
@@ -262,6 +266,23 @@ function drawAurora(ctx, cam, t, storm) {
       ctx.moveTo(top[i][0], top[i][1]);
       ctx.lineTo(bottom[i][0], bottom[i][1]);
       ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // Aurora motes raining slowly through the curtains while a Surge burns —
+  // charged air made visible, drifting down past the plane.
+  if (SURGE > 0.03) {
+    for (let i = 0; i < 90; i++) {
+      const fx = hashRand(i * 37 + 3);
+      const fall = (hashRand(i * 41 + 5) + t * (0.028 + hashRand(i * 43) * 0.03)) % 1;
+      const x = fx * W + Math.sin(t * 0.7 + i) * 14;
+      const y = fall * H * 0.72;
+      const tw = 0.5 + 0.5 * Math.sin(t * 2.6 + i * 1.9);
+      ctx.globalAlpha = SURGE * 0.5 * tw * (1 - fall * 0.55);
+      ctx.fillStyle = i % 4 === 0 ? '#ffd65a' : '#7dffd8';
+      ctx.beginPath();
+      ctx.arc(x, y, 1.1 + hashRand(i * 47) * 1.9, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
@@ -745,6 +766,63 @@ function drawGates(ctx, cam, s, t) {
   }
 }
 
+// Snow-goose flocks working the fjord: V formations circling the villages
+// and the open channel, wings beating. Pure scenery with a heartbeat —
+// they make the sky feel inhabited, and a flock crossing the ring line is
+// the kind of frame a pilot remembers. Deterministic orbits, no state.
+const FLOCKS = [
+  { x: -20, y: 258, z: -760, r: 120, sp: 0.055, ph: 2.2 },
+  { x: -470, y: 168, z: -1520, r: 95, sp: 0.065, ph: 0.6 },
+  { x: 520, y: 332, z: -900, r: 90, sp: 0.05, ph: -0.7 },
+  { x: -720, y: 150, z: 420, r: 110, sp: 0.06, ph: 1.4 },
+  { x: 760, y: 180, z: -460, r: 105, sp: 0.058, ph: 3.6 },
+  { x: 60, y: 300, z: 980, r: 130, sp: 0.048, ph: 5.1 },
+  { x: -300, y: 340, z: -2050, r: 115, sp: 0.052, ph: 4.3 },
+];
+function drawBirds(ctx, cam, t) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const f of FLOCKS) {
+    const a = t * f.sp + f.ph;
+    const cx = f.x + Math.cos(a) * f.r;
+    const cz = f.z + Math.sin(a) * f.r * 0.72;
+    const cy = f.y + Math.sin(t * 0.32 + f.ph) * 11;
+    // Tangent of the orbit is the flock's heading; the V trails behind it.
+    let dx = -Math.sin(a), dz = Math.cos(a) * 0.72;
+    const dl = Math.hypot(dx, dz) || 1;
+    dx /= dl; dz /= dl;
+    const px = -dz, pz = dx; // lateral axis
+    for (let i = 0; i < 9; i++) {
+      const row = Math.ceil(i / 2);
+      const side = i === 0 ? 0 : (i % 2 ? 1 : -1);
+      const bx = cx - dx * row * 17 + px * side * row * 14;
+      const bz = cz - dz * row * 17 + pz * side * row * 14;
+      const by = cy + row * 1.6 + Math.sin(t * 2.1 + i * 1.3) * 1.2;
+      const p = cam.project({ x: bx, y: by, z: bz });
+      if (!p || p.z > 2700 || p.z < 45) continue;
+      const span = clamp(7.5 * p.s, 3, 30);
+      const flap = Math.sin(t * 7.5 + i * 0.85 + f.ph) * span * 0.34;
+      const fogFade = clamp(1.15 - p.z / 2700, 0.25, 1);
+      // Dark silhouette wings with a pale body — readable against aurora,
+      // dawn sky and snow alike.
+      ctx.globalAlpha = 0.88 * fogFade;
+      ctx.strokeStyle = '#16263e';
+      ctx.lineWidth = clamp(span * 0.15, 1.2, 3.6);
+      ctx.beginPath();
+      ctx.moveTo(p.x - span, p.y - flap);
+      ctx.quadraticCurveTo(p.x - span * 0.45, p.y + span * 0.1, p.x, p.y);
+      ctx.quadraticCurveTo(p.x + span * 0.45, p.y + span * 0.1, p.x + span, p.y - flap);
+      ctx.stroke();
+      ctx.fillStyle = '#e8eef6';
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y + span * 0.05, span * 0.24, span * 0.13, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+  ctx.globalAlpha = 1;
+}
+
 // Speed streaks at the frame edges when she is truly moving — a dive or a
 // slipstream boost should feel faster than cruise, not just read faster.
 function drawSpeedStreaks(ctx, W, H, s, t) {
@@ -920,7 +998,8 @@ function drawWaterGlitter(ctx, cam, t) {
       const tw = 0.5 + 0.5 * Math.sin(t * (1.6 + hashRand(seed + 2) * 2.4) + seed);
       const w = clamp(p.s * (5 + hashRand(seed + 3) * 9), 2, 26);
       const warm = hashRand(seed + 4) > 0.78;
-      ctx.globalAlpha = 0.16 * tw * clamp(1 - p.z / 3000, 0, 1) + 0.03;
+      ctx.globalAlpha = (0.16 * tw * clamp(1 - p.z / 3000, 0, 1) + 0.03)
+        * (1 + SURGE * 1.6); // surge light dances on the water
       ctx.fillStyle = DAWN > 0.4 ? '#ffb37a' : warm ? '#ffca6a' : '#4dffc8';
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, w, Math.max(0.8, w * 0.16), 0, 0, Math.PI * 2);
@@ -948,6 +1027,8 @@ export function spawnBurst(kind, pos, now, age) {
     parcel:  { n: 36, col: ['#ffffff', '#dfeaff', '#ffd98a'], speed: 13, life: 1.3, grav: -9, size: 3.4 },
     snow:    { n: 60, col: ['#ffffff', '#eaf4ff'], speed: 20, life: 1.4, grav: -11, size: 3.6 },
     scrape:  { n: 40, col: ['#ff9a5a', '#ffd65a', '#ff6a5a'], speed: 24, life: 0.8, grav: -14, size: 2.6 },
+    surge:   { n: 110, col: ['#7dffd8', '#ffd65a', '#c9a0ff', '#ffffff'], speed: 44, life: 1.7, grav: -2, size: 3.4 },
+    near:    { n: 30, col: ['#ffe9b0', '#eaf6ff'], speed: 20, life: 0.9, grav: -5, size: 2.6 },
   }[kind];
   if (!conf) return;
   if (now !== undefined) particleClock = now;
@@ -1016,9 +1097,9 @@ function drawTrail(ctx, cam, s) {
       const b = cam.project(trail[i][key]);
       if (!a || !b) continue;
       const f = i / trail.length;
-      ctx.globalAlpha = f * 0.34;
-      ctx.strokeStyle = '#eaf6ff';
-      ctx.lineWidth = 1 + f * 3.2;
+      ctx.globalAlpha = f * (0.34 + SURGE * 0.4);
+      ctx.strokeStyle = SURGE > 0.25 ? '#7dffd8' : '#eaf6ff';
+      ctx.lineWidth = 1 + f * (3.2 + SURGE * 2.4);
       ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
   }
@@ -1080,6 +1161,7 @@ export function renderScene(ctx, W, H, s, view, t) {
   cam.focal /= 1 + clamp((s.speed - 62) / 46, 0, 1) * 0.15 + (s.boost > 0 ? 0.05 : 0);
   const storm = s.mission.storm;
   DAWN = s.mission.dawn || 0;
+  SURGE = clamp(s.surgeGlow || 0, 0, 1);
   FOG = mixArr(FOG_NIGHT, FOG_DAWN, DAWN);
   if (view === 'cockpit') {
     cam.place(
@@ -1111,6 +1193,7 @@ export function renderScene(ctx, W, H, s, view, t) {
   collectTrees(cam, objects);
   objects.sort((a, b) => b.dist - a.dist);
   for (const o of objects) o.draw(ctx);
+  drawBirds(ctx, cam, t);
 
   // Next objective faint behind the current one, so the route reads ahead.
   drawObjective(ctx, cam, s.mission.objectives[s.objective + 1], t, 0.3);

@@ -23,8 +23,19 @@ the finale a grand tour back south under a crown of aurora.
   stamps off the direct route pay points and refresh the clock, gold
   slipstream gates on the racing line pay points and free boost speed,
   and holding her fast and low banks snow skims — so the fast line, the
-  precise line and the greedy line are different flights. Six pilot-log
+  precise line and the greedy line are different flights. Seven pilot-log
   badges keep the feats between visits.
+- **The sky is a resource.** Scoring in the air charges the Aurora Surge
+  meter; at 100% the aurora ignites for 12 seconds — curtains swell,
+  motes rain, water glitters — and in-air points and the touchdown
+  itself double (only the finish bonuses — time, fuel & hull, full
+  stamp set, every gate — pay face value). The meter never
+  decays, so *when* you ignite it (just before a PERFECT ring, a drop, a
+  gate chain, or the landing itself) is a routing decision on top of
+  the flying. Near misses pay
+  a little consolation and charge, and the touchdown is judged in three
+  visible parts (sink / speed / centreline) shown on the debrief.
+  Snow-goose flocks circling the villages keep the sky inhabited.
 - **Guidance, not guesswork.** A dotted arc predicts where a parcel dropped
   now would land; glidepath gates plus a high/low/on-profile readout fix
   the classic "over the threshold at 200 m" arrival; the next objective is

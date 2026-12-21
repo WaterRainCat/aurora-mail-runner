@@ -53,6 +53,7 @@ const BADGES = [
   { id: 'gates', name: 'Slipstream Rider', test: (s) => s.gates.length > 0 && s.gatesGot === s.gates.length },
   { id: 'skims', name: 'Snow Skimmer', test: (s) => s.skims >= 3 },
   { id: 'crown', name: 'Aurora Crown', test: (s) => s.success && s.mission.id === 'aurora-crown' },
+  { id: 'surge', name: 'Surge Rider', test: (s) => (s.surges || 0) >= 1 },
 ];
 let earnedBadges = new Set();
 try {
@@ -182,6 +183,9 @@ function pumpEvents() {
     else if (e.kind === 'stamp') { sound.stampChime(); spawnBurst('stamp', e.pos, clock); }
     else if (e.kind === 'gate') { sound.gateChime(); spawnBurst('gate', e.pos, clock); }
     else if (e.kind === 'skim') { sound.skimSound(); spawnBurst('skim', e.pos, clock); }
+    else if (e.kind === 'surge') { sound.surgeChime(); spawnBurst('surge', e.pos || sortie.pos, clock); }
+    else if (e.kind === 'surgeEnd') sound.surgeEndChime();
+    else if (e.kind === 'near') { sound.nearMissSound(); spawnBurst('near', e.pos, clock); }
     else if (e.kind === 'drop') sound.parcelThud();
     else if (e.kind === 'warn') sound.warning();
     else if (e.kind === 'bad') { sound.scrape(); spawnBurst('scrape', e.pos, clock); }
@@ -198,23 +202,24 @@ function poseForShot(n) {
   // a ridge face), with fuel burnt down to match the clock on the HUD.
   const poses = [
     null,
-    // Cover: over the open channel, ring ahead against aurora sky with
-    // the water below, PERFECT sparks from the ring just threaded still
-    // trailing her. Points are the real award maths: dead-centre base
-    // 1100 + combo-3 bonus 396 + PERFECT 250 = 1746.
-    { mission: 0, objective: 3, pos: [40, 235, -520], heading: -0.63, pitch: 0.1, roll: 0.14, speed: 58, score: 4380, time: 52, fuel: 83, throttle: 0.72, combo: 3, stampsGot: 2, gatesGot: 2, parcelsLeft: 2, toast: 'Dead centre through the ring — PERFECT · COMBO ×3', points: 1746, burst: 'perfect', burstAt: [25, 238, -545] },
+    // Cover: over the open channel mid-Aurora-Surge — sky ignited, motes
+    // falling, a goose flock crossing the ring line, PERFECT sparks from
+    // the ring just threaded still trailing her. Points are the real
+    // award maths doubled by the Surge: (dead-centre base 1100 + combo-3
+    // bonus 396 + PERFECT 250) ×2 = 3492.
+    { mission: 0, objective: 3, pos: [40, 235, -520], heading: -0.63, pitch: 0.1, roll: 0.14, speed: 58, score: 6126, time: 52, fuel: 83, throttle: 0.72, combo: 3, stampsGot: 2, gatesGot: 2, parcelsLeft: 2, surge: 9.4, surges: 1, toast: 'PERFECT · COMBO ×3 · SURGE ×2', points: 3492, burst: 'perfect', burstAt: [25, 238, -545] },
     // Northbound over Nordlys at first light: dotted arc ending in a
     // green cross inside the lantern circle, aurora fading over the
     // fjord beyond. Two drops done, this one to come, two spare.
-    { mission: 3, objective: 5, pos: [-585, 110, -1302], heading: 0.05, pitch: -0.15, roll: 0.12, speed: 58, camBack: 50, camUp: 6, score: 3600, time: 66, fuel: 63, throttle: 0.55, combo: 3, stampsGot: 3, parcelsLeft: 3, toast: 'Nordlys below — green cross in the lanterns', points: 0 },
+    { mission: 3, objective: 5, pos: [-585, 110, -1302], heading: 0.05, pitch: -0.15, roll: 0.12, speed: 58, camBack: 50, camUp: 6, score: 3600, time: 66, fuel: 63, throttle: 0.55, combo: 3, stampsGot: 3, parcelsLeft: 3, surgeCharge: 72, toast: 'Nordlys below — green cross in the lanterns', points: 0 },
     // Final approach to Nordlys through the last glidepath gate, strip
     // and approach lights large ahead, tank honestly part-spent at 2:12.
-    { mission: 0, objective: 5, pos: [-565, 72, -1085], heading: 0.05, pitch: -0.07, roll: -0.05, speed: 41, score: 4710, time: 132, fuel: 60, throttle: 0.44, combo: 5, stampsGot: 4, parcelsLeft: 2, toast: 'Final approach — through the glidepath gates', points: 0 },
+    { mission: 0, objective: 5, pos: [-565, 72, -1085], heading: 0.05, pitch: -0.07, roll: -0.05, speed: 41, score: 4710, time: 132, fuel: 60, throttle: 0.44, combo: 5, stampsGot: 4, parcelsLeft: 2, surgeCharge: 88, surges: 1, toast: 'Final approach — through the glidepath gates', points: 0 },
     // Aurora Crown finale, southbound: lining up on the second gold
     // slipstream gate with Lumen Bay's lanterns beyond it, twilight
     // aurora overhead. Two drops done (Pine Hollow, Ember Cove),
     // three parcels still aboard for the villages ahead.
-    { mission: 4, objective: 5, pos: [328, 296, -1062], heading: 2.45, pitch: -0.03, roll: 0.14, speed: 66, score: 4970, time: 112, fuel: 66, throttle: 0.72, combo: 4, stampsGot: 3, gatesGot: 1, parcelsLeft: 3, toast: 'Aurora Crown — thread the gold gate for boost', points: 0 },
+    { mission: 4, objective: 5, pos: [328, 296, -1062], heading: 2.45, pitch: -0.03, roll: 0.14, speed: 66, score: 4970, time: 112, fuel: 66, throttle: 0.72, combo: 4, stampsGot: 3, gatesGot: 1, parcelsLeft: 3, surge: 6.8, surges: 2, toast: '⚡ AURORA SURGE — in-air + touchdown ×2', points: 0 },
   ];
   const p = poses[n];
   if (!p) return false;
@@ -248,6 +253,10 @@ function poseForShot(n) {
   sortie.gates.forEach((g, i) => { g.got = i < (p.gatesGot || 0); });
   sortie.boost = p.boost || 0;
   sortie.skims = p.skims || 0;
+  sortie.surge = p.surge || 0;
+  sortie.surgeGlow = p.surge ? 1 : 0;
+  sortie.surgeCharge = p.surgeCharge || 0;
+  sortie.surges = p.surges || 0;
   view = p.cockpit ? 'cockpit' : 'chase';
   state = 'flying';
   clock = 14.35;
@@ -292,7 +301,7 @@ function frame(now) {
     // peeking out from behind its panel.
     if (state !== 'debrief') {
       drawHud(ctx, W, H, sortie, cam, view);
-      drawToasts(ctx, W, toasts, clock);
+      drawToasts(ctx, W, H, toasts, clock);
     }
     if (state === 'paused') drawPause(ctx, W, H);
     if (state === 'debrief') drawDebrief(ctx, W, H, sortie, debriefIsBest, debriefBadges);

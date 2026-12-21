@@ -81,7 +81,7 @@ export function drawTitle(ctx, W, H, best, t, badges) {
   fitFont(ctx, subtitle, 600, 19, 'system-ui, sans-serif', W - 48);
   ctx.fillText(subtitle, W / 2, H * 0.1 + titlePx + 52);
   ctx.fillStyle = 'rgba(255,214,90,0.92)';
-  const sellLine = 'Chain COMBOs · grab ✦ star stamps · thread ◇ slipstream gates · skim the snow · dead-centre pays PERFECT';
+  const sellLine = '⚡ Charge the AURORA SURGE for ×2 in-air + touchdown points · chain COMBOs · ✦ star stamps · ◇ slipstream gates · dead-centre pays PERFECT';
   fitFont(ctx, sellLine, 700, 15.5, 'system-ui, sans-serif', W - 48);
   ctx.fillText(sellLine, W / 2, H * 0.1 + titlePx + 80);
 
@@ -217,14 +217,14 @@ export function drawHelp(ctx, W, H) {
 
   const tips = [
     'Rings score more the nearer their centre you pass — dead centre is PERFECT (+250).',
-    'Chain objectives quickly to build a COMBO multiplier; ✦ star stamps pay 200',
-    'and refresh the combo clock. ◇ Gold slipstream gates pay 150 and boost',
-    'your speed for a few seconds. Hold her fast and low over snow or water',
-    'for a snow skim (+100), then climb to re-arm it. Parcels keep your speed;',
-    'the dotted arc shows where one dropped now would land — green = go.',
-    'Land through the green glidepath gates, slow and flat along the lanterns —',
-    'sink under 7 m/s. Too high over the strip? Circle once to lose height.',
-    'Too slow in the air and she stalls: nose down, add power.',
+    'Chain objectives for a COMBO multiplier; ✦ stamps pay 200 and refresh the clock,',
+    '◇ slipstream gates pay 150 and boost your speed. Scoring in the air charges',
+    'the ⚡ AURORA SURGE — at 100% it ignites for 12 s: in-air points and the',
+    'touchdown double; finish bonuses pay face value. Hold her fast and',
+    'low for a snow skim (+100), then climb to re-arm it. Parcels keep your speed;',
+    'the dotted arc shows where one dropped now would land — green = go. Land',
+    'through the green glidepath gates, slow and flat, sink under 7 m/s; too high,',
+    'circle once. Too slow in the air and she stalls: nose down, add power.',
   ];
   // Row metrics shrink with the card so nothing spills past its footer,
   // however short the window: controls go two-column when compact.
@@ -281,32 +281,37 @@ export function drawPause(ctx, W, H) {
 export function drawDebrief(ctx, W, H, s, isBest, newBadges) {
   shade(ctx, W, H, 0.55);
   const w = Math.min(640, W - 80);
-  const rowCount = 7 + (s.bonus
+  const rowCount = 8 + (s.landingBreakdown ? 1 : 0) + (s.bonus
     ? 2 + (s.bonus.stampBonus ? 1 : 0) + (s.bonus.gateBonus ? 1 : 0) : 0)
-    + (newBadges && newBadges.length ? 1 : 0);
+    + (newBadges && newBadges.length ? (newBadges.length >= 4 ? 2 : 1) : 0);
   const h = Math.min(150 + rowCount * 34 + 108, H - 56);
   const x = W / 2 - w / 2, y = H / 2 - h / 2;
+  // When the window caps the panel height (800×600, or a full house of
+  // bonus/badge rows at 720p), the header, row spacing and type all
+  // shrink together so SCORE and the footer stay inside the card —
+  // fixed 34 px rows used to run the last lines off the bottom edge.
+  const compact = h < 150 + rowCount * 34 + 108;
   card(ctx, x, y, w, h, 0.97);
   ctx.textAlign = 'center';
   ctx.fillStyle = s.success ? MINT : '#ff8a7a';
-  ctx.font = '900 42px Georgia, serif';
-  ctx.fillText(s.success ? 'Mail delivered!' : s.crashed ? 'Down in the snow' : 'Sortie over', W / 2, y + 66);
+  ctx.font = `900 ${compact ? 36 : 42}px Georgia, serif`;
+  ctx.fillText(s.success ? 'Mail delivered!' : s.crashed ? 'Down in the snow' : 'Sortie over', W / 2, y + (compact ? 52 : 66));
   ctx.fillStyle = DIM;
   ctx.font = '600 16px system-ui, sans-serif';
-  ctx.fillText(s.failReason || s.mission.title, W / 2, y + 94);
+  ctx.fillText(s.failReason || s.mission.title, W / 2, y + (compact ? 78 : 94));
 
   // Grade stamp, tucked into the top-right corner clear of the stat rows
   // (its lowest point stays above the first row's text).
   const grade = gradeFor(s);
   ctx.save();
-  ctx.translate(x + w - 82, y + 76);
+  ctx.translate(x + w - 82, y + (compact ? 60 : 76));
   ctx.rotate(-0.16);
   ctx.strokeStyle = s.success ? AMBER : '#ff8a7a';
   ctx.lineWidth = 3.5;
-  ctx.beginPath(); ctx.arc(0, 0, 37, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 0, compact ? 30 : 37, 0, Math.PI * 2); ctx.stroke();
   ctx.fillStyle = s.success ? AMBER : '#ff8a7a';
-  ctx.font = '900 45px Georgia, serif';
-  ctx.fillText(grade, 0, 16);
+  ctx.font = `900 ${compact ? 37 : 45}px Georgia, serif`;
+  ctx.fillText(grade, 0, compact ? 13 : 16);
   ctx.restore();
 
   const mins = Math.floor(s.time / 60), secs = Math.floor(s.time % 60);
@@ -317,43 +322,71 @@ export function drawDebrief(ctx, W, H, s, isBest, newBadges) {
     ['Best combo', s.maxCombo >= 2 ? '×' + s.maxCombo : '—'],
     ['Star stamps ✦', `${s.stampsGot || 0} / ${(s.stamps || []).length}`],
     ['Slipstream gates ◇ · snow skims', `${s.gatesGot || 0} / ${(s.gates || []).length} · ${s.skims || 0}`],
+    ['Aurora Surges ⚡', s.surges
+      ? `${s.surges} ignited · +${s.surgeBonus || 0} bonus` : 'none ignited'],
     ['Fuel · hull remaining', `${Math.round(s.fuel)}% · ${Math.round(s.hull)}%`],
   ];
+  if (s.landingBreakdown) {
+    const lb = s.landingBreakdown;
+    rows.push(['Touchdown: sink · speed · centre',
+      `+${lb.sinkPts} · +${lb.speedPts} · +${lb.centrePts}`]);
+  }
   if (s.bonus) {
     rows.push(['Time bonus', '+' + s.bonus.timeBonus]);
     rows.push(['Fuel & hull bonus', '+' + s.bonus.careBonus]);
     if (s.bonus.stampBonus) rows.push(['Full stamp set bonus', '+' + s.bonus.stampBonus]);
     if (s.bonus.gateBonus) rows.push(['Every slipstream gate bonus', '+' + s.bonus.gateBonus]);
   }
+  // Anchor SCORE/footer to the panel bottom and fit the stat lines
+  // (rows plus the badge line) into the space above the divider:
+  // rowH is the classic 34 whenever there is room, tighter when not.
+  const footerY = y + h - (compact ? 20 : 28);
+  const scoreY = footerY - 48;
+  const dividerY = scoreY - 46;
+  const firstRowY = y + (compact ? 116 : 150);
+  const rowH = rowCount > 1
+    ? Math.min(34, (dividerY - 18 - firstRowY) / (rowCount - 1)) : 34;
+  const rowFont = Math.min(17, Math.max(13, rowH * 0.72));
   ctx.textAlign = 'left';
-  let cy = y + 150;
+  let cy = firstRowY;
   for (const [label, value] of rows) {
     ctx.fillStyle = DIM;
-    ctx.font = '600 17px system-ui, sans-serif';
+    ctx.font = `600 ${rowFont}px system-ui, sans-serif`;
     ctx.fillText(label, x + 64, cy);
     ctx.fillStyle = INK;
-    ctx.font = '800 17px system-ui, sans-serif';
+    ctx.font = `800 ${rowFont}px system-ui, sans-serif`;
     ctx.textAlign = 'right';
     ctx.fillText(value, x + w - 64, cy);
     ctx.textAlign = 'left';
-    cy += 34;
+    cy += rowH;
   }
   if (newBadges && newBadges.length) {
     ctx.fillStyle = '#ffd65a';
-    ctx.font = `800 ${newBadges.join(' · ').length > 38 ? 14.5 : 16.5}px system-ui, sans-serif`;
+    // A full house of badges is far wider than the panel at row size —
+    // shrinking one line to fit would take it under 9 px — so four or
+    // more badges wrap onto a second line (rowCount reserves it), and
+    // each line is fitted to the panel's inner width (the rows' 64 px
+    // insets) instead of spilling past both edges.
+    const head = '✦ Pilot log badge' + (newBadges.length > 1 ? 's' : '') + ' earned: ';
+    const lines = newBadges.length >= 4
+      ? [head + newBadges.slice(0, Math.ceil(newBadges.length / 2)).join(' · '),
+         newBadges.slice(Math.ceil(newBadges.length / 2)).join(' · ')]
+      : [head + newBadges.join(' · ')];
+    const badgeFont = Math.min(newBadges.join(' · ').length > 38 ? 14.5 : 16.5, rowFont);
     ctx.textAlign = 'center';
-    ctx.fillText('✦ Pilot log badge' + (newBadges.length > 1 ? 's' : '')
-      + ' earned: ' + newBadges.join(' · '), W / 2, cy + 2);
-    cy += 34;
+    for (const line of lines) {
+      fitFont(ctx, line, 800, badgeFont, 'system-ui, sans-serif', w - 128);
+      ctx.fillText(line, W / 2, cy + 2);
+      cy += rowH;
+    }
   }
-  cy += 10;
   ctx.strokeStyle = 'rgba(140,200,250,0.4)';
-  ctx.beginPath(); ctx.moveTo(x + 64, cy - 24); ctx.lineTo(x + w - 64, cy - 24); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(x + 64, dividerY); ctx.lineTo(x + w - 64, dividerY); ctx.stroke();
   ctx.fillStyle = AMBER;
   ctx.font = '900 34px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('SCORE  ' + s.score + (isBest ? '   ·   NEW BEST' : ''), W / 2, cy + 22);
+  ctx.fillText('SCORE  ' + s.score + (isBest ? '   ·   NEW BEST' : ''), W / 2, scoreY);
   ctx.fillStyle = DIM;
   ctx.font = '600 16px system-ui, sans-serif';
-  ctx.fillText('Click or Enter — fly it again · 1–5 — another mission · Esc — title', W / 2, y + h - 28);
+  ctx.fillText('Click or Enter — fly it again · 1–5 — another mission · Esc — title', W / 2, footerY);
 }
